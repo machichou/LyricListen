@@ -30,13 +30,18 @@ TOP = 5                      # candidates a match returns: the same recording is
 SAME_PLACE = 9               # frames (~0.3 s): a song's votes this close together are one placement that rounding split
 
 AUDIO = {".flac", ".mp3", ".m4a", ".wav", ".aiff", ".aif", ".ogg", ".opus", ".wma", ".ape", ".dsf"}
-DB_DIR = pathlib.Path(__file__).with_name("db")
+# Packed as LyricListen.exe, the program brings its own ffmpeg and keeps what it writes in a data folder beside the
+# exe, so it lives on whichever drive it was unpacked to; run from source, it uses the system's ffmpeg and this folder.
+FROZEN = getattr(sys, "frozen", False)
+FFMPEG = str(pathlib.Path(sys._MEIPASS) / "ffmpeg.exe") if FROZEN else "ffmpeg"
+DATA = pathlib.Path(sys.executable).parent / "data" if FROZEN else pathlib.Path(__file__).parent
+DB_DIR = DATA / "db"
 HASHES, SONGS, FOLDER = DB_DIR / "hashes.bin", DB_DIR / "songs.txt", DB_DIR / "folder.txt"
 
 
 def decode(path, rate=SR, channels=1):
     """Any file ffmpeg can read, as samples at `rate`, the channels of each instant side by side."""
-    out = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", str(channels), "-ar", str(rate), "-f", "s16le", "-"],
+    out = subprocess.run([FFMPEG, "-v", "error", "-i", str(path), "-ac", str(channels), "-ar", str(rate), "-f", "s16le", "-"],
                          capture_output=True, check=True).stdout
     return np.frombuffer(out, "<i2").astype(np.float32)
 
@@ -137,7 +142,7 @@ def update(present, paths, h, v, progress):
 def save(folder, paths, h, v):
     """Writes the database built from the audio files under `folder`. Each file is written beside the old one and only
     then put in its place, so a build stopped halfway leaves the previous database whole."""
-    DB_DIR.mkdir(exist_ok=True)
+    DB_DIR.mkdir(parents=True, exist_ok=True)
     staged = {path: path.with_name(path.name + ".new") for path in (HASHES, SONGS, FOLDER)}
     np.stack([h, v], axis=1).astype("<u4").tofile(staged[HASHES])
     staged[SONGS].write_text("\n".join(map(str, paths)), encoding="utf-8")

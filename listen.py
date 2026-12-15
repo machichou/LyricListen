@@ -7,14 +7,13 @@ was. Ctrl+C stops it.
 
     python listen.py
 
-Browsers only lend a page the microphone over HTTPS. The certificate in cert/ is self-signed, so each device warns
-about it once. It was made with
-    openssl req -x509 -newkey rsa:2048 -nodes -keyout cert/key.pem -out cert/cert.pem -days 3650 -subj "/CN=lyric_listen"
-        -addext "subjectAltName=IP:<this machine's address>,IP:127.0.0.1,DNS:localhost"
+Browsers only lend a page the microphone over HTTPS. The certificate in cert/ is made here and signed by nobody else,
+so each device warns about it once.
 """
 import base64
 import collections
 import csv
+import datetime
 import functools
 import http.server
 import ipaddress
@@ -32,12 +31,15 @@ import webbrowser
 
 import mutagen
 import numpy as np
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 from mutagen.flac import FLAC
 from mutagen.mp3 import MP3
 
 import fingerprint as fp
 
-MIC = "Microphone (Logi C270 HD WebCam)"  # the microphone a page follows until it picks another
 WINDOW = 4.0                 # seconds of audio in each match
 STEP = 0.5                   # seconds between matches
 TOL = 0.3                    # two matches agree when they put the song's 0:00 within this many seconds of each other
@@ -66,15 +68,16 @@ IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 
 HERE = pathlib.Path(__file__).parent
 PAGE = HERE / "page.html"
-CERT, KEY = HERE / "cert" / "cert.pem", HERE / "cert" / "key.pem"
-HITS = HERE / "hits.csv"
+CERT, KEY = fp.DATA / "cert" / "cert.pem", fp.DATA / "cert" / "key.pem"
+HITS = fp.DATA / "hits.csv"
+CERT_YEARS = 10
 HOST = "0.0.0.0"             # every interface; requests from outside private networks are refused
 PORT = 8765                  # fixed, so a bookmarked or left-open tab finds listen.py again after a restart
 
 
 def microphones():
     """Names of the microphones on this machine, as ffmpeg's DirectShow input knows them."""
-    listing = subprocess.run(["ffmpeg", "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
+    listing = subprocess.run([fp.FFMPEG, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
                              capture_output=True, encoding="utf-8", errors="replace").stderr
     return re.findall(r'"([^"]+)" \(audio\)', listing)
 
@@ -131,7 +134,7 @@ def record(label, info, second):
 
 def capture(source, name):
     """Feed `source` from the microphone `name` on this machine until ffmpeg stops, and say why it stopped."""
-    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-f", "dshow", "-audio_buffer_size", "50", "-i", f"audio={name}",
+    proc = subprocess.Popen([fp.FFMPEG, "-v", "error", "-f", "dshow", "-audio_buffer_size", "50", "-i", f"audio={name}",
                              "-ac", "1", "-ar", str(fp.SR), "-f", "s16le", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     while chunk := proc.stdout.read(800):  # 50 ms
         source.hear(np.frombuffer(chunk, "<i2").astype(np.float32), time.monotonic())
@@ -281,7 +284,9 @@ class App:
 
     def listing(self):
         devices = [{"id": key, "label": s.label} for key, s in list(self.sources.items()) if key.startswith("device:")]
-        return {"default": f"mic:{MIC}", "mics": [{"id": f"mic:{n}", "label": n} for n in microphones()], "devices": devices}
+        mics = [{"id": f"mic:{n}", "label": n} for n in microphones()]
+        # A page follows the first microphone here until it picks another; with none, it waits for its own.
+        return {"default": mics[0]["id"] if mics else None, "mics": mics, "devices": devices}
 
     def hear(self, key, label, samples, end):
         """Sound a device sent from its own microphone, `end` being its newest sample's time in the device's clock."""
@@ -436,19 +441,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def certificate(lan):
+    """Makes CERT and KEY for this machine, unless the ones there already name `lan`, its address on the home network:
+    devices check the certificate against the address they opened. A new one has each device warn once more."""
+    if CERT.exists():
+        names = x509.load_pem_x509_certificate(CERT.read_bytes()).extensions.get_extension_for_class(x509.SubjectAlternativeName)
+        if ipaddress.ip_address(lan) in names.value.get_values_for_type(x509.IPAddress):
+            return
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "LyricListen")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    where = [x509.IPAddress(ipaddress.ip_address(lan)), x509.IPAddress(ipaddress.ip_address("127.0.0.1")), x509.DNSName("localhost")]
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now)
+            .not_valid_after(now + datetime.timedelta(days=365 * CERT_YEARS))
+            .add_extension(x509.SubjectAlternativeName(where), critical=False).sign(key, hashes.SHA256()))
+    CERT.parent.mkdir(parents=True, exist_ok=True)
+    KEY.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+                                      serialization.NoEncryption()))
+    CERT.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+
+
 def main():
     app = App()
     try:
         server = Server((HOST, PORT), Handler)
     except OSError as e:
         sys.exit(f"{PORT} 埠已被占用，可能已經有一個 listen.py 在執行：{e}")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1", 9))  # connecting UDP only picks the route out, so the address is the home network's; nothing is sent
+        lan = probe.getsockname()[0]
+    certificate(lan)
     server.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     server.tls.load_cert_chain(CERT, KEY)
     server.app = app
     threading.Thread(target=app.run, daemon=True).start()
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.connect(("192.0.2.1", 9))  # connecting UDP only picks the route out, so the address is the home network's; nothing is sent
-        lan = probe.getsockname()[0]
     print(f"歌詞在 https://127.0.0.1:{PORT}/，同一個網路的其他裝置用 https://{lan}:{PORT}/，按 Ctrl+C 停止")
     webbrowser.open(f"https://127.0.0.1:{PORT}/")
     try:

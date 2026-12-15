@@ -2,3 +2,6 @@ db/
 cert/
 __pycache__/
 hits.csv
+build/
+dist/
+ffmpeg.exe
