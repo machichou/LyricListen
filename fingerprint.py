@@ -16,10 +16,11 @@ SR = 8000
 N_FFT = 512
 HOP = 256                    # 32 ms per frame
 F_LO, F_HI = 6, 256          # about 94 Hz to 4 kHz: small speakers and cheap mics lose the deep bass, and bins must fit in 8 bits
-PEAK_T, PEAK_F = 10, 10      # a peak is the loudest point within ±10 frames and ±10 bins
+PEAK_T, PEAK_F = 7, 7        # a peak is the loudest point within ±7 frames and ±7 bins: with FANOUT, dense enough that a
+                             # webcam mic locks a median 2.9 s into the music instead of 5.3 (at three times the size)
 FLOOR_DB = 60                # nothing this far below the loudest point counts, so digital silence yields no peaks
 EPS = 1e-3                   # added to magnitudes before the log, so silence is a finite floor
-FANOUT = 3                   # each peak pairs with the next 3 peaks in later frames
+FANOUT = 5                   # each peak pairs with the next 5 peaks in later frames
 DT_MAX = 63                  # frame distance of a pair fits in 6 bits (about 2 s)
 T_BITS = 18                  # a database value is song << 18 | frame: 2^18 frames is 2.3 hours, leaving 14 bits (16384 songs)
 BUILD_WORKERS = 4            # ffmpeg decodes a file on one core and decoding is most of the build time, so files go side by side
@@ -140,7 +141,10 @@ def match(song, diff):
     """The TOP best placements among hits() as (song index, frame in that song where the recording starts, votes),
     most votes first. A song shows up again at another place it matches, such as a repeated chorus, so a match can
     be weighed against its rivals. The frame is fractional: the average over the placement's votes."""
-    keys, inverse, votes = np.unique(song << 20 | (np.rint(diff).astype(np.int64) + (1 << 19)), return_inverse=True, return_counts=True)
+    key = song << 20 | (np.rint(diff).astype(np.int64) + (1 << 19))
+    s = np.sort(key)  # runs of a sorted copy, rather than np.unique's inverse, which costs a third more on a million hits
+    starts = np.concatenate([[0], np.flatnonzero(np.diff(s)) + 1])
+    keys, votes = s[starts], np.diff(np.append(starts, len(s)))
     songs, places = keys >> 20, (keys & 0xFFFFF) - (1 << 19)
     picked = []
     for b in np.argsort(-votes, kind="stable"):
@@ -148,4 +152,4 @@ def match(song, diff):
             picked.append(b)
             if len(picked) == TOP:
                 break
-    return [(int(songs[b]), float(diff[inverse == b].mean()), int(votes[b])) for b in picked]
+    return [(int(songs[b]), float(diff[key == keys[b]].mean()), int(votes[b])) for b in picked]

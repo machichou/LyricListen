@@ -40,10 +40,11 @@ WINDOW = 4.0                 # seconds of audio in each match
 STEP = 0.5                   # seconds between matches
 TOL = 0.3                    # two matches agree when they put the song's 0:00 within this many seconds of each other
 LOST = 6.0                   # seconds without an agreeing match before the song is let go (stopped, paused, skipped)
-HOLD = 4                     # votes at the followed song's expected place that keep it, however faint it has become
+HOLD = 8                     # votes at the followed song's expected place that keep it, however faint it has become;
+                             # at 4, room noise alone kept one song held after the music stopped
 HISTORY = 15.0               # seconds of past matches kept to confirm a new one against
-EARLY_VOTES = 20             # a match with this many votes that is also EARLY_RATIO times every rival is taken at once;
-EARLY_RATIO = 2.5            # on 20 webcam-mic recordings no wrong best candidate got past 2.3 times its rival
+EARLY_VOTES = 30             # a match with this many votes that is also EARLY_RATIO times every rival is taken at once;
+EARLY_RATIO = 2              # on 20 webcam-mic recordings with their songs taken out, 1.5 locked onto another song in 8 of them
 QUIET = 10.0                 # seconds without sound from a device before its microphone leaves the list
 
 STAMP = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
@@ -143,7 +144,9 @@ class Tracker:
     """Decides what is playing from successive matches. A clear match is taken at once. Any other is taken only when
     a match is repeated by one from audio that does not overlap it: a lookalike almost never lands on the same song
     and 0:00 twice, while overlapping windows share most of their audio and would repeat a lookalike. A song once
-    taken is kept while a few votes still put it where it should be by now, so a quiet stretch does not lose it."""
+    taken is kept while a few votes still put it where it should be by now, so a quiet stretch does not lose it. A
+    match on any of its copies counts as one on it: faint, the copies take turns at the top, and would take turns
+    being followed."""
 
     def __init__(self):
         self.song = None        # database index of the song being followed
@@ -155,7 +158,7 @@ class Tracker:
     def update(self, end, songs, frames):
         """end: clock time of the newest sample of the window whose fingerprint.hits() are `songs` and `frames`."""
         cands = [(s, end - WINDOW - frame * fp.HOP / fp.SR, v) for s, frame, v in fp.match(songs, frames)]
-        again = _start_of(cands, self.song, self.start)
+        again = next((b for s, b, _ in cands if s in self.copies and abs(b - self.start) < TOL), None)
         expected = (end - WINDOW - self.start) * fp.SR / fp.HOP
         if again is not None:
             self.start, self.confirmed = again, end
@@ -167,7 +170,7 @@ class Tracker:
         elif self.song is not None and fp.support(songs, frames, self.song, expected) >= HOLD:
             self.confirmed = end  # only once nothing better has turned up, so a song held at a wrong place still gives way
         elif self.song is not None and end - self.confirmed > LOST:
-            self.song = None
+            self.song, self.copies = None, []
         self.history.append((end, cands))
         while self.history[0][0] < end - HISTORY:
             self.history.popleft()
@@ -249,8 +252,11 @@ class App:
         try:
             self.paths, db_h, db_v = fp.load()
             self.status = "聆聽中…"
+            due = time.monotonic()
             while True:
-                time.sleep(STEP)
+                now = time.monotonic()
+                due = max(due + STEP, now)  # counted from the last start: matching itself takes a good part of STEP
+                time.sleep(due - now)
                 for key, source in list(self.sources.items()):
                     if key.startswith("device:") and time.monotonic() - source.heard > QUIET:
                         del self.sources[key]
