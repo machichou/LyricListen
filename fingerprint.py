@@ -34,9 +34,9 @@ DB_DIR = pathlib.Path(__file__).with_name("db")
 HASHES, SONGS, FOLDER = DB_DIR / "hashes.bin", DB_DIR / "songs.txt", DB_DIR / "folder.txt"
 
 
-def decode(path):
-    """Any file ffmpeg can read, as 8 kHz mono samples."""
-    out = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"],
+def decode(path, rate=SR, channels=1):
+    """Any file ffmpeg can read, as samples at `rate`, the channels of each instant side by side."""
+    out = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", str(channels), "-ar", str(rate), "-f", "s16le", "-"],
                          capture_output=True, check=True).stdout
     return np.frombuffer(out, "<i2").astype(np.float32)
 

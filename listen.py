@@ -12,8 +12,10 @@ about it once. It was made with
     openssl req -x509 -newkey rsa:2048 -nodes -keyout cert/key.pem -out cert/cert.pem -days 3650 -subj "/CN=lyric_listen"
         -addext "subjectAltName=IP:<this machine's address>,IP:127.0.0.1,DNS:localhost"
 """
+import base64
 import collections
 import csv
+import functools
 import http.server
 import ipaddress
 import json
@@ -49,6 +51,15 @@ QUIET = 10.0                 # seconds without sound from a device before its mi
 
 STAMP = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 STAMPED = re.compile(r"^((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]\s*)+)(.*)$")
+
+# The visualizer's levels, worked out as Sonora's analyzer works them on what it plays: per channel, 32 bands from
+# 100 Hz to 6 kHz, each the loudest bin of a Hann window, eased up fast and down slow from one window to the next.
+# Sonora's window is 2048 samples of a CD; decoded at half that rate, 1024 samples give the very same bins below
+# 6 kHz, and the same levels, from half the samples.
+SPECTRUM_RATE, SPECTRUM_WINDOW = 22050, 1024
+BANDS, BAND_LOW, BAND_HIGH = 32, 100, 6000
+GAIN, KNEE, ATTACK, DECAY = 8, 0.6, 0.9, 0.12
+SPECTRUM_CHUNK = 1000        # windows transformed at a time, so an hour-long file does not take gigabytes at once
 
 COVER_NAMES = ("cover", "folder", "front")
 IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
@@ -212,6 +223,30 @@ def cover(path):
     return None
 
 
+@functools.lru_cache(maxsize=8)  # pages on several devices, and a page reloaded, ask for the same song
+def spectrum(path):
+    """The levels page.html's visualizer draws for the song at `path`: a frame per SPECTRUM_WINDOW samples, each the
+    left channel's BANDS then the right's, from 0 to 255, as base64."""
+    x = fp.decode(path, SPECTRUM_RATE, 2).reshape(-1, 2).T / 32768
+    frames = x.shape[1] // SPECTRUM_WINDOW
+    hz = BAND_LOW * (BAND_HIGH / BAND_LOW) ** (np.arange(BANDS + 1) / BANDS)
+    edges = (hz / (SPECTRUM_RATE / SPECTRUM_WINDOW)).astype(int).clip(1, SPECTRUM_WINDOW // 2 - 1)
+    peaks = []
+    for at in range(0, frames, SPECTRUM_CHUNK):
+        n = min(SPECTRUM_CHUNK, frames - at)
+        windows = x[:, at * SPECTRUM_WINDOW:(at + n) * SPECTRUM_WINDOW].reshape(2, n, SPECTRUM_WINDOW)
+        magnitude = np.abs(np.fft.rfft(windows * np.hanning(SPECTRUM_WINDOW)))
+        peaks.append(np.stack([magnitude[..., lo:max(hi, lo + 1)].max(-1) for lo, hi in zip(edges, edges[1:])], -1))
+    level = np.sqrt(np.concatenate(peaks, 1) * GAIN / (SPECTRUM_WINDOW / 2)) if peaks else np.zeros((2, 0, BANDS))
+    # Linear up to the knee and easing towards 1 past it, so two loud bands still stand at different heights.
+    level = np.where(level <= KNEE, level, KNEE + (1 - KNEE) * np.tanh((level - KNEE) / (1 - KNEE)))
+    shown, now = np.empty_like(level), np.zeros((2, BANDS))
+    for k in range(frames):
+        now += (level[:, k] - now) * np.where(level[:, k] > now, ATTACK, DECAY)
+        shown[:, k] = now
+    return base64.b64encode(np.rint(shown.transpose(1, 0, 2) * 255).astype(np.uint8).tobytes()).decode()
+
+
 class App:
     def __init__(self):
         self.status = "載入資料庫…"
@@ -345,8 +380,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json(app.listing())
         elif url.path == "/library":
             self._json(app.library(self._local()))
-        elif url.path.startswith("/cover/") and (found := self._cover(app, int(url.path[7:]))):
+        elif url.path.startswith("/cover/") and (path := self._path(app, int(url.path[7:]))) and (found := cover(path)):
             self._send(*found)
+        elif url.path.startswith("/spectrum/") and (path := self._path(app, int(url.path[10:]))):
+            self._json({"step": SPECTRUM_WINDOW / SPECTRUM_RATE, "bands": BANDS, "levels": spectrum(path)})
         else:
             self.send_error(404)
 
@@ -371,10 +408,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return ipaddress.ip_address(self.client_address[0]).is_loopback
 
     @staticmethod
-    def _cover(app, index):
-        """The cover of song `index`, or None once the database it was numbered in has been replaced."""
+    def _path(app, index):
+        """The file of song `index`, or None once the database it was numbered in has been replaced."""
         paths = app.db[0] if app.db else []
-        return cover(paths[index]) if index < len(paths) else None
+        return paths[index] if index < len(paths) else None
 
     def _parse(self):
         """The app, the URL and its query; the URL is None for a client outside private networks, which is refused.

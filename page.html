@@ -16,8 +16,18 @@
     position: fixed; left: 0; top: 0; width: 50vw; height: 100vh; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: calc(1.25rem * var(--side)); transition: opacity .4s, translate .6s cubic-bezier(.16, 1, .3, 1);
   }
-  /* A song without synced lyrics has nothing for the right half, so its cover moves to the middle. */
-  body.wordless #side { translate: 25vw 0; }
+  /* With the cover alone on show, chosen or for a song without synced lyrics, it moves to the middle. */
+  body.solo #side { translate: 25vw 0; }
+  /* Gone from sight, and from under the pointer: the pill under the centred cover reaches into the sheet's half. */
+  body.solo #sheet { opacity: 0; pointer-events: none; }
+  #spectrum { position: fixed; left: 0; bottom: 0; width: 100%; pointer-events: none; opacity: 0; }
+  /* Sonora's band under the controls: it blurs the spectrum passing behind the seek bar, at full strength along the
+     bottom and fading out across a third of the window, so the bars stop reading through the text. */
+  #veil {
+    position: fixed; left: 0; right: 0; bottom: 0; height: 34vh; pointer-events: none; opacity: 0; backdrop-filter: blur(12px);
+    mask-image: linear-gradient(to bottom, transparent, rgba(0, 0, 0, .23) 10%, rgba(0, 0, 0, .43) 20%, rgba(0, 0, 0, .59) 30%,
+      rgba(0, 0, 0, .72) 40%, rgba(0, 0, 0, .82) 50%, rgba(0, 0, 0, .9) 60%, rgba(0, 0, 0, .98) 80%, black);
+  }
   #cover {
     width: var(--cover); height: var(--cover); border-radius: calc(var(--cover) * .03); object-fit: cover;
     background: rgba(255, 255, 255, .06); box-shadow: 0 16px 48px rgba(0, 0, 0, .45);
@@ -45,11 +55,13 @@
   .row.active { color: var(--fg); scale: var(--grow); }
   .notes { display: flex; gap: .5rem; padding: .3em 0; }
   .notes svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  #status { position: fixed; inset: 0; display: grid; place-items: center; font-size: 28px; font-weight: 600; color: var(--quiet); }
+  /* Over the whole window to centre the message, so it lets presses through to the pill under the cover. */
+  #status { position: fixed; inset: 0; display: grid; place-items: center; font-size: 28px; font-weight: 600; color: var(--quiet); pointer-events: none; }
   .hidden { opacity: 0; }
   /* Sonora's fullscreen corner: a frosted pill of small icon buttons, and the fullscreen button beside it. */
   #corner { position: fixed; right: 20px; bottom: 22px; z-index: 4; display: flex; align-items: center; gap: 8px; }
-  #tools { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: rgba(255, 255, 255, .08); backdrop-filter: blur(12px); }
+  #tools, #views { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: rgba(255, 255, 255, .08); backdrop-filter: blur(12px); }
+  #views[hidden] { display: none; }
   .tool {
     display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px;
     background: none; color: var(--quiet); cursor: pointer; transition: background .15s, color .15s;
@@ -57,11 +69,11 @@
   .tool[hidden] { display: none; }
   .tool:hover, .tool.on { background: rgba(255, 255, 255, .12); color: var(--fg); }
   .tool svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  #tools, #full { transition: translate .35s cubic-bezier(.16, 1, .3, 1), opacity .35s, filter .35s; }
-  /* At rest in fullscreen the corner sinks, fades and blurs away as Sonora's does, and the cursor goes with it.
-     The pill follows the "hide controls" setting; the fullscreen button comes back with the pointer even when the pill
-     stays hidden, so there is always a way out. */
-  body.hide #tools, body.tuck #full { translate: 0 24px; opacity: 0; filter: blur(8px); pointer-events: none; }
+  #tools, #views, #full { transition: translate .35s cubic-bezier(.16, 1, .3, 1), opacity .35s, filter .35s; }
+  /* At rest in fullscreen the corner and the pill under the cover sink, fade and blur away as Sonora's do, and the
+     cursor goes with them. The pills follow the "hide controls" setting; the fullscreen button comes back with the
+     pointer even when they stay hidden, so there is always a way out. */
+  body.hide #tools, body.hide #views, body.tuck #full { translate: 0 24px; opacity: 0; filter: blur(8px); pointer-events: none; }
   body.idle { cursor: none; }
   /* Over everything while at rest, so a click only wakes the corner instead of landing on what the hidden cursor is over. */
   #dormant { position: fixed; inset: 0; z-index: 5; display: none; cursor: none; }
@@ -127,7 +139,7 @@
   .action:hover:not(:disabled) { background: rgba(255, 255, 255, .18); }
   .action:disabled { opacity: .4; cursor: default; }
 </style>
-<!-- The microphone and gear icons are Lucide's (lucide.dev), under this licence:
+<!-- The gear, sound, disc and singer icons are Lucide's (lucide.dev), under this licence:
 
 ISC License
 
@@ -147,9 +159,12 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE. -->
 </head>
 <body>
 <canvas id="field"></canvas>
+<canvas id="spectrum"></canvas>
+<div id="veil"></div>
 <div id="side" class="hidden">
   <img id="cover" alt="">
   <div id="meta"><div id="title"></div><div id="artist"></div></div>
+  <div id="views"><button class="tool" data-value="cover" title="封面"></button><button class="tool" data-value="lyrics" title="歌詞"></button></div>
   <div id="seek"><span id="elapsed">0:00</span><div id="bar"><div id="fill"></div><div id="knob"></div></div><span id="length">0:00</span></div>
 </div>
 <div id="sheet" class="hidden"></div>
@@ -180,11 +195,24 @@ const VERSE = 27, FRAME_W = 1152, FRAME_H = 648, GROWTH = 2;
 // Room between rows, as a share of the verse size, measured off Sonora's own fullscreen lyrics.
 const GAP = 0.2;
 const POLL = 500;
+// Sonora's visualizer: its box runs from the bottom up to this inset short of the artist line, and at least the minimum.
+const SPECTRUM_INSET = 24, SPECTRUM_MIN = 160;
+// The drawn levels close 63% of the gap to the song's in 40 ms. The spectrum springs into view over half a second and
+// out of it over 0.3, and the band blurring it under the seek bar is at full strength by a tenth of the way in.
+const SPECTRUM_SETTLE = 0.04, RISE = [158, 25.1], SINK = [439, 41.9], VEIL_LEAD = 10;
+// Bars 3 px apart at 32%; under the wave, at 55% of that and shorter by RIDE, so the wave rides over them. The wave
+// is a line per channel, the left the fainter: a 2 px stroke softened by 0.7 px over a body fading from 22% to 5% of
+// that, under a glow 2.4 times as wide blurred by 10 px.
+const SPECTRUM_OPACITY = 0.32, BAR_GAP = 3, BEDDED = 0.55, RIDE = 0.4;
+const CHANNELS = [0.62, 1], STROKE = 2, LINE_BLUR = 0.7, FILL = 0.22, FILL_BASE = 0.05, GLOW = 10, GLOW_STROKE = 2.4, GLOW_OPACITY = 0.9;
 const NOTE = '<svg viewBox="0 0 24 24"><circle cx="8" cy="17" r="3.5"/><path d="M11.5 17V3.5l6 3"/></svg>';
-// The gear and the microphone are Lucide's (licence in the head); the rest are plain strokes drawn here.
+// The gear, the sound, the disc and the singer are Lucide's (licence in the head); the rest are plain strokes drawn
+// here. The source is a sound rather than a microphone, which Sonora's lyrics tab under the cover already is.
 const ICON = {
   gear: '<svg viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>',
-  mic: '<svg viewBox="0 0 24 24"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></svg>',
+  mic: '<svg viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>',
+  cover: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M6 12c0-1.7.7-3.2 1.8-4.2"/><circle cx="12" cy="12" r="2"/><path d="M18 12c0 1.7-.7 3.2-1.8 4.2"/></svg>',
+  lyrics: '<svg viewBox="0 0 24 24"><path d="m11 7.601-5.994 8.19a1 1 0 0 0 .1 1.298l.817.818a1 1 0 0 0 1.314.087L15.09 12"/><path d="M16.5 21.174C15.5 20.5 14.372 20 13 20c-2.058 0-3.928 2.356-6 2s-2.775-3.369-1.5-4.5"/><circle cx="16" cy="7" r="5"/></svg>',
   enter: '<svg viewBox="0 0 24 24"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/></svg>',
   leave: '<svg viewBox="0 0 24 24"><path d="M8 3v5H3M21 8h-5V3M16 21v-5h5M3 16h5v5"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
@@ -193,12 +221,17 @@ const ICON = {
 const REST = 1000, WAKE_TRAVEL = 3;
 // What this device prefers, kept by its own browser: the parts of Sonora's settings that apply to a lyrics page,
 // with the lyrics and the cover sized a tenth at a time between the same limits.
-const PREFS = { ambient: true, motion: true, blur: true, scale: 1, cover: 1, autohide: 'auto' };
+// The view is what the pill under the cover last picked; the visualizer starts as Sonora's does, a wave.
+const PREFS = { ambient: true, motion: true, brightness: 1, contrast: 1, visualizer: 'wave', blur: true, scale: 1, cover: 1, autohide: 'auto', view: 'lyrics' };
 const SCALE_MIN = 0.6, SCALE_MAX = 2, SCALE_STEP = 0.1;
 const SETTINGS = [
   ['背景', [
     { key: 'ambient', kind: 'switch', title: '流動色彩', note: '用封面的顏色鋪滿背景' },
     { key: 'motion', kind: 'switch', title: '色彩飄動', note: '讓背景的顏色緩緩流動，而不是停住', needs: 'ambient' },
+    { key: 'brightness', kind: 'stepper', title: '背景亮度', note: '整片背景一起調亮或調暗' },
+    { key: 'contrast', kind: 'stepper', title: '背景對比', note: '流動的色塊和底色差得更多或更少', needs: 'ambient' },
+    { key: 'visualizer', kind: 'choice', title: '頻譜', note: '只看封面時，畫面底部跟著歌曲跳動',
+      choices: [['none', '關閉'], ['bars', '長條'], ['wave', '波浪'], ['both', '兩者']] },
   ]],
   ['封面', [
     { key: 'cover', kind: 'stepper', title: '封面大小', note: '封面、歌名和進度條一起縮放，最大到視窗放得下為止' },
@@ -215,7 +248,7 @@ const SETTINGS = [
 const prefs = { ...PREFS, ...JSON.parse(localStorage.prefs || '{}') };
 
 const $ = id => document.getElementById(id);
-const sheet = $('sheet'), field = $('field');
+const sheet = $('sheet'), field = $('field'), spectrumCanvas = $('spectrum');
 const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
 let song = null, clock = 0, clockAt = 0, rows = [], tops = [], verse = VERSE, intro = false, drifting = false;
 
@@ -324,6 +357,11 @@ $('menu').onclick = e => {
   if (b) choose(b.dataset.id, b.dataset.mic, b.textContent);
 };
 $('gear').onclick = () => toggleSettings($('settings').hidden);
+// Sonora's pill under the cover: the cover alone, or the cover beside the lyrics.
+$('views').onclick = e => {
+  const b = e.target.closest('button');
+  if (b) setPref('view', b.dataset.value);
+};
 $('settings').onclick = e => {
   if (e.target === $('settings') || e.target.closest('#close')) return toggleSettings(false);
   const b = e.target.closest('[data-key]');
@@ -410,7 +448,7 @@ const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen()
 $('full').onclick = fullscreen;
 $('full').hidden = !document.fullscreenEnabled;
 // As in Sonora, a double click on the page itself goes in or out of fullscreen.
-document.addEventListener('dblclick', e => { if (!e.target.closest('#corner, #menu, #settings')) fullscreen(); });
+document.addEventListener('dblclick', e => { if (!e.target.closest('#corner, #views, #menu, #settings')) fullscreen(); });
 document.addEventListener('fullscreenchange', () => {
   const full = !!document.fullscreenElement;
   $('full').innerHTML = full ? ICON.leave : ICON.enter;
@@ -425,7 +463,7 @@ function stir() {
   rest(false);
   if (!document.fullscreenElement) return;
   restTimer = setTimeout(() => {
-    if (!$('menu').hidden || !$('settings').hidden || $('corner').matches(':hover')) stir();
+    if (!$('menu').hidden || !$('settings').hidden || document.querySelector('#corner:hover, #views:hover')) stir();
     else rest(true);
   }, REST);
 }
@@ -471,7 +509,7 @@ function load(next) {
   cover.onload = () => tint(palette(cover));
   cover.onerror = () => { cover.removeAttribute('src'); tint(null); };
   cover.src = `/cover/${next.id}`;
-  document.body.classList.toggle('wordless', !next.lines.length);
+  $('views').hidden = !next.lines.length;
   intro = next.lines.length > 0 && next.lines[0][0] >= INSTRUMENTAL_BREAK;
   if (intro) addRow(`<div class="notes">${NOTE.repeat(3)}</div>`);
   for (const [, text] of next.lines) addRow(escape(text));
@@ -495,15 +533,26 @@ function addRow(html) {
   rows.push({ el, y: 0, v: 0, shown: {} });
 }
 
+// Whether the cover shows alone: picked under it, or for a song with no synced lyrics to show beside it.
+const solo = () => !!song && (!song.lines.length || prefs.view === 'cover');
+
 function layout() {
   verse = VERSE * clamp(Math.min(innerWidth / FRAME_W, innerHeight / FRAME_H), 1, 2) * prefs.scale;
+  document.body.classList.toggle('solo', solo());
+  for (const b of $('views').children) b.classList.toggle('on', b.dataset.value === prefs.view);
   // Sonora's own cover size, then the setting's share of it, as far as its half of the window (the whole window for
-  // a song without lyrics) leaves room for it and the lines under it.
+  // the cover alone) leaves room for it and the lines under it.
   const natural = clamp(Math.min(innerHeight * 0.46, innerWidth * 0.34), 96, 520);
-  const room = Math.min(innerHeight * 0.72, (song && !song.lines.length ? innerWidth : innerWidth / 2) * 0.9);
+  const room = Math.min(innerHeight * 0.72, (solo() ? innerWidth : innerWidth / 2) * 0.9);
   const cover = clamp(natural * prefs.cover, 96, Math.max(room, 96));
   document.documentElement.style.setProperty('--cover', `${cover}px`);
   document.documentElement.style.setProperty('--side', cover / natural);
+  // The spectrum reaches up to an inset short of the artist line, so its glow never touches the text, and at least
+  // 160 px. Its canvas is drawn at the screen's own pixels.
+  const box = Math.max(innerHeight - $('meta').getBoundingClientRect().bottom - SPECTRUM_INSET, SPECTRUM_MIN);
+  spectrumCanvas.style.height = `${box}px`;
+  spectrumCanvas.width = Math.round(innerWidth * devicePixelRatio);
+  spectrumCanvas.height = Math.round(box * devicePixelRatio);
   sheet.style.fontSize = `${verse}px`;
   sheet.style.setProperty('--grow', (verse + GROWTH) / verse);
   tops = [];
@@ -623,8 +672,10 @@ function hslToRgb(h, s, l) {
 
 // The dark stage and text wear a little of the cover's hue, and the field gets five colours: the hue carried from a
 // highlight down to a deep shadow, plus the runner-up. A cover with no colour leaves quiet neutrals.
-let colors = [];
+let colors = [], accent = null;
 function tint(pal) {
+  // The spectrum wears the cover's hue as Sonora's accent does, light enough to stand out on the dark stage.
+  accent = pal ? hslToRgb(pal.h, clamp(pal.s, 0.6, 0.85), 0.72).map(v => Math.round(v * 255)).join(', ') : null;
   const background = pal ? hslToRgb(pal.h, Math.min(pal.s * 0.5, 0.7), 0.043) : [0.043, 0.043, 0.043];
   const text = pal ? hslToRgb(pal.h, Math.min(pal.s * 0.12, 0.7), 0.98) : [0.98, 0.98, 0.98];
   const rgb = text.map(v => Math.round(v * 255)).join(', '), style = document.documentElement.style;
@@ -655,7 +706,7 @@ function tint(pal) {
 // Sonora's ambient field: five soft pools of colour folded into one another by slow noise, with a vignette and
 // a ceiling on brightness. It is drawn at a quarter of the window and stretched, as nothing in it is sharp.
 const FRAGMENT = `precision highp float;
-uniform vec2 size; uniform float t; uniform vec3 stage, c0, c1, c2, c3, c4;
+uniform vec2 size; uniform float t, bright, contrast; uniform vec3 stage, c0, c1, c2, c3, c4;
 vec2 grad(vec2 i) { float a = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453) * 6.2831853; return vec2(cos(a), sin(a)); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
@@ -680,6 +731,9 @@ void main() {
   color *= 1. - 0.6 * smoothstep(0.15, 1., length((gl_FragCoord.xy / size - 0.5) * 2.) * 0.7071);
   float level = dot(color, vec3(0.2126, 0.7152, 0.0722));
   if (level > 0.18) color *= (0.18 + (level - 0.18) * 0.35) / level;
+  // The settings act past the ceiling, so they still reach a field it already holds down: contrast pulls the pools
+  // away from the stage or towards it, and brightness scales the whole.
+  color = max(stage + (color - stage) * contrast, 0.) * bright;
   color += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.;
   gl_FragColor = vec4(color, 1.);
 }`;
@@ -701,7 +755,7 @@ function setUpField() {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  for (const name of ['size', 't', 'stage', 'c0', 'c1', 'c2', 'c3', 'c4']) uniforms[name] = gl.getUniformLocation(program, name);
+  for (const name of ['size', 't', 'bright', 'contrast', 'stage', 'c0', 'c1', 'c2', 'c3', 'c4']) uniforms[name] = gl.getUniformLocation(program, name);
 }
 
 // The field drifts only while a song plays, and a new cover's colours wash in over about two seconds. With the
@@ -715,8 +769,107 @@ function drawField(dt) {
   gl.viewport(0, 0, field.width, field.height);
   gl.uniform2f(uniforms.size, field.width, field.height);
   gl.uniform1f(uniforms.t, fieldTime);
+  gl.uniform1f(uniforms.bright, prefs.brightness);
+  gl.uniform1f(uniforms.contrast, prefs.contrast);
   ['stage', 'c0', 'c1', 'c2', 'c3', 'c4'].forEach((name, i) => gl.uniform3fv(uniforms[name], painted[i]));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+// listen.py's levels for a song, fetched the first time its spectrum is wanted: {id, step, bands, levels}, with levels
+// null until they arrive. The page eases its own levels towards them, one row of bands per channel.
+const pen = spectrumCanvas.getContext('2d');
+const presence = { y: 0, v: 0 };
+let spectrum = null, levelsShown = [[], []];
+
+async function fetchSpectrum(id) {
+  spectrum = { id, levels: null };
+  try {
+    const answer = await fetch(`/spectrum/${id}`);
+    if (!answer.ok) throw new Error(`${answer.status} ${answer.statusText}`);
+    const { step, bands, levels } = await answer.json();
+    if (spectrum.id === id) spectrum = { id, step, bands, levels: Uint8Array.from(atob(levels), c => c.charCodeAt(0)) };
+  } catch (e) {
+    console.error(`頻譜沒有載入：${e.message}`);
+  }
+}
+
+// Sonora's visualizer behind the lone cover. Each frame shows the levels of the window the song has just played
+// through, so it keeps to the same clock as the lyrics.
+function drawSpectrum(dt) {
+  const wanted = solo() && prefs.visualizer !== 'none';
+  if (!wanted && presence.y === 0) return;
+  if (wanted && (!spectrum || spectrum.id !== song.id)) fetchSpectrum(song.id);
+  spring(presence, wanted ? 1 : 0, ...(wanted ? RISE : SINK), dt);
+  if (!wanted && presence.y < 1e-3) [presence.y, presence.v] = [0, 0];
+  const shown = clamp(presence.y, 0, 1);
+  spectrumCanvas.style.opacity = shown;
+  $('veil').style.opacity = Math.min(shown * VEIL_LEAD, 1);
+  const ready = song && spectrum && spectrum.id === song.id && spectrum.levels;
+  if (ready && levelsShown[0].length !== spectrum.bands) levelsShown = [0, 1].map(() => new Array(spectrum.bands).fill(0));
+  const n = levelsShown[0].length, k = ready ? Math.floor(position() / spectrum.step) - 1 : -1;
+  const frames = ready ? spectrum.levels.length / (2 * n) : 0, ease = 1 - Math.exp(-dt / SPECTRUM_SETTLE);
+  levelsShown.forEach((bands, c) => bands.forEach((v, b) => {
+    const target = k >= 0 && k < frames ? spectrum.levels[(k * 2 + c) * n + b] / 255 : 0;
+    bands[b] = v + (target - v) * ease;
+  }));
+
+  const width = spectrumCanvas.width, height = spectrumCanvas.height, px = devicePixelRatio;
+  pen.clearRect(0, 0, width, height);
+  if (!n || !shown) return;
+  const color = (prefs.ambient && accent) || '250, 250, 250', style = prefs.visualizer;
+  const [left, right] = levelsShown.map(bands => bands.map(v => clamp(v * shown, 0, 1)));
+  if (style === 'bars' || style === 'both') {
+    const both = style === 'both', gap = BAR_GAP * px, bar = (width - gap * (n - 1)) / n;
+    pen.fillStyle = `rgba(${color}, ${SPECTRUM_OPACITY * (both ? BEDDED : 1)})`;
+    left.forEach((v, b) => {
+      const x = Math.round(b * (bar + gap)), top = Math.round(height - height * Math.max(v, right[b]) / (both ? 1 + RIDE : 1));
+      if (top < height) pen.fillRect(x, top, Math.round(b * (bar + gap) + bar) - x, height - top);
+    });
+  }
+  if (style === 'wave' || style === 'both') {
+    const lines = [left, right].map(bands => crests(bands, width, height, STROKE * px / 2));
+    pen.filter = `blur(${GLOW * px}px)`;
+    pen.lineWidth = STROKE * GLOW_STROKE * px;
+    lines.forEach((points, c) => {
+      pen.strokeStyle = `rgba(${color}, ${SPECTRUM_OPACITY * 2 * CHANNELS[c] * GLOW_OPACITY})`;
+      trace(points);
+      pen.stroke();
+    });
+    pen.filter = `blur(${LINE_BLUR * px}px)`;
+    pen.lineWidth = STROKE * px;
+    lines.forEach((points, c) => {
+      const weight = CHANNELS[c], body = pen.createLinearGradient(0, Math.min(...points.map(p => p[1])), 0, height);
+      body.addColorStop(0, `rgba(${color}, ${FILL * weight})`);
+      body.addColorStop(1, `rgba(${color}, ${FILL * FILL_BASE * weight})`);
+      trace(points);
+      pen.lineTo(width, height);
+      pen.lineTo(0, height);
+      pen.fillStyle = body;
+      pen.fill();
+      trace(points);
+      pen.strokeStyle = `rgba(${color}, ${SPECTRUM_OPACITY * 2 * weight})`;
+      pen.stroke();
+    });
+    pen.filter = 'none';
+  }
+}
+
+// The points the wave runs through: one at the middle of each band's column, and one at each side level with the
+// band beside it. A band of 1 reaches `inset` below the top and one of 0 stays `inset` above the floor.
+function crests(bands, width, height, inset) {
+  const step = width / bands.length, crest = v => height - inset - (height - inset * 2) * v;
+  return [[0, crest(bands[0])], ...bands.map((v, b) => [step * (b + 0.5), crest(v)]), [width, crest(bands[bands.length - 1])]];
+}
+
+// A Catmull-Rom spline rather than curves through midpoints, so each crest lands on its band.
+function trace(points) {
+  pen.beginPath();
+  pen.moveTo(...points[0]);
+  for (let i = 0; i < points.length - 1; i++) {
+    const [before, from, to, after] = [points[Math.max(i - 1, 0)], points[i], points[i + 1], points[Math.min(i + 2, points.length - 1)]];
+    pen.bezierCurveTo(from[0] + (to[0] - before[0]) / 6, from[1] + (to[1] - before[1]) / 6,
+      to[0] - (after[0] - from[0]) / 6, to[1] - (after[1] - from[1]) / 6, to[0], to[1]);
+  }
 }
 
 let last = performance.now();
@@ -725,6 +878,7 @@ function frame(now) {
   last = now;
   if (song) drawSheet(dt);
   if (gl) drawField(dt);
+  drawSpectrum(dt);
   requestAnimationFrame(frame);
 }
 
@@ -733,6 +887,7 @@ $('gear').innerHTML = ICON.gear;
 $('mic').innerHTML = ICON.mic;
 $('full').innerHTML = ICON.enter;
 $('close').innerHTML = ICON.close;
+for (const b of $('views').children) b.innerHTML = ICON[b.dataset.value];
 tint(null);
 layout();
 addEventListener('resize', layout);
