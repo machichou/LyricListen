@@ -1,22 +1,24 @@
-"""Build the fingerprint database from every audio file under a folder.
+"""Build the fingerprint database from every audio file under a folder, from scratch. The settings in page.html
+update an existing one instead, fingerprinting only what is new.
 
     python build.py "D:\\Music"
 """
-import pathlib
 import sys
 import time
 
-import fingerprint as fp
+import numpy as np
 
-AUDIO = {".flac", ".mp3", ".m4a", ".wav", ".aiff", ".aif", ".ogg", ".opus", ".wma", ".ape", ".dsf"}
+import fingerprint as fp
 
 
 def main(folder):
-    paths = sorted(str(p) for p in pathlib.Path(folder).rglob("*") if p.suffix.lower() in AUDIO and p.is_file())
     start = time.time()
-    kept, h, v = fp.build(paths)
-    fp.save(kept, h, v)
-    print(f"{len(kept)}/{len(paths)} songs, {len(h):,} hashes, {time.time() - start:.0f} s")
+    present = fp.scan(folder)
+    empty = np.zeros(0, np.uint32)
+    paths, h, v = fp.update(present, [], empty, empty,
+                            lambda n, total: n % 200 == 0 and print(f"{n}/{total}", file=sys.stderr, flush=True))
+    fp.save(folder, paths, h, v)
+    print(f"{len(paths)}/{len(present)} songs, {len(h):,} hashes, {time.time() - start:.0f} s")
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@
   #field { position: fixed; inset: 0; width: 100%; height: 100%; }
   #side {
     position: fixed; left: 0; top: 0; width: 50vw; height: 100vh; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 1.25rem; transition: opacity .4s, translate .6s cubic-bezier(.16, 1, .3, 1);
+    align-items: center; justify-content: center; gap: calc(1.25rem * var(--side)); transition: opacity .4s, translate .6s cubic-bezier(.16, 1, .3, 1);
   }
   /* A song without synced lyrics has nothing for the right half, so its cover moves to the middle. */
   body.wordless #side { translate: 25vw 0; }
@@ -25,11 +25,12 @@
   /* Sonora shadows the title and artist only enough to hold them where something bright passes behind. */
   #meta { width: var(--cover); text-align: center; text-shadow: 0 0 2px rgba(0, 0, 0, .45), 0 0 8px rgba(0, 0, 0, .45); }
   #title, #artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #title { font-size: 24px; font-weight: 600; }
-  #artist { margin-top: .25rem; font-size: 15px; color: var(--quiet); }
+  /* --side is how far the cover size setting has grown or shrunk the cover; the text under it keeps in proportion. */
+  #title { font-size: calc(24px * var(--side)); font-weight: 600; }
+  #artist { margin-top: .25rem; font-size: calc(15px * var(--side)); color: var(--quiet); }
   #seek {
     width: calc(var(--cover) * .82); display: flex; align-items: center; gap: .75rem;
-    font-size: 12.5px; color: var(--quiet); font-variant-numeric: tabular-nums;
+    font-size: calc(12.5px * var(--side)); color: var(--quiet); font-variant-numeric: tabular-nums;
   }
   #bar { position: relative; flex: 1; height: 4px; border-radius: 2px; background: rgba(250, 250, 250, .2); }
   #fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--fg); }
@@ -46,15 +47,28 @@
   .notes svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   #status { position: fixed; inset: 0; display: grid; place-items: center; font-size: 28px; font-weight: 600; color: var(--quiet); }
   .hidden { opacity: 0; }
-  /* The microphone picker, the way Roon picks a zone: a pill in the corner that opens a list. */
-  #pick {
-    position: fixed; top: 16px; right: 16px; z-index: 2; max-width: 40vw; padding: 7px 14px; border: 0; border-radius: 999px;
-    background: rgba(255, 255, 255, .1); color: var(--quiet); font: inherit; font-size: 13px; cursor: pointer;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; backdrop-filter: blur(12px);
+  /* Sonora's fullscreen corner: a frosted pill of small icon buttons, and the fullscreen button beside it. */
+  #corner { position: fixed; right: 20px; bottom: 22px; z-index: 4; display: flex; align-items: center; gap: 8px; }
+  #tools { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: rgba(255, 255, 255, .08); backdrop-filter: blur(12px); }
+  .tool {
+    display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px;
+    background: none; color: var(--quiet); cursor: pointer; transition: background .15s, color .15s;
   }
-  #pick:hover { background: rgba(255, 255, 255, .16); color: var(--fg); }
+  .tool[hidden] { display: none; }
+  .tool:hover, .tool.on { background: rgba(255, 255, 255, .12); color: var(--fg); }
+  .tool svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #tools, #full { transition: translate .35s cubic-bezier(.16, 1, .3, 1), opacity .35s, filter .35s; }
+  /* At rest in fullscreen the corner sinks, fades and blurs away as Sonora's does, and the cursor goes with it.
+     The pill follows the "hide controls" setting; the fullscreen button comes back with the pointer even when the pill
+     stays hidden, so there is always a way out. */
+  body.hide #tools, body.tuck #full { translate: 0 24px; opacity: 0; filter: blur(8px); pointer-events: none; }
+  body.idle { cursor: none; }
+  /* Over everything while at rest, so a click only wakes the corner instead of landing on what the hidden cursor is over. */
+  #dormant { position: fixed; inset: 0; z-index: 5; display: none; cursor: none; }
+  body.idle #dormant { display: block; }
+  /* The microphone picker, the way Roon picks a zone: a list that opens over the corner's microphone. */
   #menu {
-    position: fixed; top: 56px; right: 16px; z-index: 2; width: min(380px, 90vw); max-height: 70vh; overflow: auto; padding: 6px;
+    position: fixed; bottom: 66px; right: 20px; z-index: 4; width: min(380px, 90vw); max-height: 70vh; overflow: auto; padding: 6px;
     border-radius: 12px; background: rgba(20, 20, 20, .92); box-shadow: 0 16px 48px rgba(0, 0, 0, .5); backdrop-filter: blur(16px); font-size: 14px;
   }
   #menu[hidden] { display: none; }
@@ -65,7 +79,71 @@
   }
   #menu button:hover { background: rgba(255, 255, 255, .08); }
   #menu button.on { background: rgba(255, 255, 255, .14); }
+  /* The settings, laid out as Sonora's settings page lays its rows: a name with a note under it, its control on the right. */
+  #settings { position: fixed; inset: 0; z-index: 3; display: grid; place-items: center; background: rgba(0, 0, 0, .4); }
+  #settings[hidden] { display: none; }
+  #panel {
+    width: min(560px, 92vw); max-height: 82vh; overflow: auto; padding: 8px 24px 20px; border-radius: 16px; font-size: 14px;
+    background: rgba(22, 22, 22, .9); box-shadow: 0 24px 64px rgba(0, 0, 0, .55); backdrop-filter: blur(24px);
+  }
+  #panel header { display: flex; align-items: center; justify-content: space-between; padding: 12px 0 4px; }
+  #panel h2 { font-size: 18px; font-weight: 600; }
+  #panel h3 { margin: 18px 0 2px; font-size: 12px; font-weight: 600; color: var(--quiet); }
+  .setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding: 6px 0; }
+  .setting + .setting { border-top: 1px solid rgba(255, 255, 255, .06); }
+  .setting.off { opacity: .45; pointer-events: none; }
+  .setting small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--quiet); }
+  .switch {
+    position: relative; flex: none; width: 36px; height: 20px; padding: 0; border: 0; border-radius: 10px;
+    background: rgba(255, 255, 255, .2); cursor: pointer; transition: background .2s;
+  }
+  .switch::after {
+    content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+    background: var(--fg); transition: translate .2s cubic-bezier(.16, 1, .3, 1);
+  }
+  .switch.on { background: var(--fg); }
+  .switch.on::after { translate: 16px 0; background: #161616; }
+  .stepper { display: flex; flex: none; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+  .stepper span { min-width: 4.5ch; text-align: center; }
+  .stepper button, .choice button { height: 26px; border: 0; border-radius: 7px; font: inherit; font-size: 13px; cursor: pointer; }
+  .stepper button { width: 26px; background: none; color: var(--fg); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .2); }
+  .stepper button:hover:not(:disabled) { background: rgba(255, 255, 255, .1); }
+  .stepper button:disabled { opacity: .35; cursor: default; }
+  .choice { display: flex; flex: none; gap: 2px; padding: 2px; border-radius: 9px; background: rgba(255, 255, 255, .08); }
+  .choice button { padding: 0 10px; background: none; color: var(--quiet); }
+  .choice button.on { background: rgba(255, 255, 255, .14); color: var(--fg); }
+  .field {
+    flex: none; width: min(320px, 46vw); height: 30px; padding: 0 10px; border: 0; border-radius: 7px; outline: none;
+    background: rgba(255, 255, 255, .08); color: var(--fg); font: inherit; font-size: 13px; user-select: text;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12);
+  }
+  .field:focus { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .4); }
+  .field:disabled { opacity: .6; }
+  .action {
+    flex: none; height: 28px; padding: 0 14px; border: 0; border-radius: 7px; background: rgba(255, 255, 255, .12);
+    color: var(--fg); font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .action[hidden] { display: none; }
+  .action:hover:not(:disabled) { background: rgba(255, 255, 255, .18); }
+  .action:disabled { opacity: .4; cursor: default; }
 </style>
+<!-- The microphone and gear icons are Lucide's (lucide.dev), under this licence:
+
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE. -->
 </head>
 <body>
 <canvas id="field"></canvas>
@@ -76,8 +154,19 @@
 </div>
 <div id="sheet" class="hidden"></div>
 <div id="status"></div>
-<button id="pick"></button>
+<div id="corner">
+  <div id="tools"><button id="gear" class="tool" title="設定"></button><button id="mic" class="tool" title="聆聽來源"></button></div>
+  <button id="full" class="tool" title="全螢幕"></button>
+</div>
 <div id="menu" hidden></div>
+<div id="settings" hidden><div id="panel">
+  <header><h2>設定</h2><button id="close" class="tool" title="關閉"></button></header>
+  <div id="prefs"></div>
+  <h3>音樂庫</h3>
+  <div class="setting"><div>音樂資料夾<small id="libraryNote"></small></div><input id="folder" class="field" spellcheck="false"></div>
+  <div class="setting"><div>指紋資料庫<small id="libraryInfo"></small></div><button id="sync" class="action">更新</button></div>
+</div></div>
+<div id="dormant"></div>
 <script>
 // The sung line rests this far down the sheet; the others fade and blur with their distance from it.
 const PIN = 0.3, HAZE = 0.45, VEIL = 0.3, BLUR = 0.13, HAZE_STEP = 0.25, HAZE_LEAST = 0.3;
@@ -92,6 +181,38 @@ const VERSE = 27, FRAME_W = 1152, FRAME_H = 648, GROWTH = 2;
 const GAP = 0.2;
 const POLL = 500;
 const NOTE = '<svg viewBox="0 0 24 24"><circle cx="8" cy="17" r="3.5"/><path d="M11.5 17V3.5l6 3"/></svg>';
+// The gear and the microphone are Lucide's (licence in the head); the rest are plain strokes drawn here.
+const ICON = {
+  gear: '<svg viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>',
+  mic: '<svg viewBox="0 0 24 24"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></svg>',
+  enter: '<svg viewBox="0 0 24 24"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/></svg>',
+  leave: '<svg viewBox="0 0 24 24"><path d="M8 3v5H3M21 8h-5V3M16 21v-5h5M3 16h5v5"/></svg>',
+  close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+};
+// Sonora's fullscreen corner rests after a second with the pointer still, and a drift under 3 px does not wake it.
+const REST = 1000, WAKE_TRAVEL = 3;
+// What this device prefers, kept by its own browser: the parts of Sonora's settings that apply to a lyrics page,
+// with the lyrics and the cover sized a tenth at a time between the same limits.
+const PREFS = { ambient: true, motion: true, blur: true, scale: 1, cover: 1, autohide: 'auto' };
+const SCALE_MIN = 0.6, SCALE_MAX = 2, SCALE_STEP = 0.1;
+const SETTINGS = [
+  ['背景', [
+    { key: 'ambient', kind: 'switch', title: '流動色彩', note: '用封面的顏色鋪滿背景' },
+    { key: 'motion', kind: 'switch', title: '色彩飄動', note: '讓背景的顏色緩緩流動，而不是停住', needs: 'ambient' },
+  ]],
+  ['封面', [
+    { key: 'cover', kind: 'stepper', title: '封面大小', note: '封面、歌名和進度條一起縮放，最大到視窗放得下為止' },
+  ]],
+  ['歌詞', [
+    { key: 'blur', kind: 'switch', title: '模糊其他行', note: '正在唱的那一行以外，離得越遠越模糊' },
+    { key: 'scale', kind: 'stepper', title: '歌詞大小' },
+  ]],
+  ['全螢幕', [
+    { key: 'autohide', kind: 'choice', title: '隱藏控制項', note: '滑鼠停住一秒，右下角的按鈕就淡出',
+      choices: [['auto', '自動'], ['shown', '永遠顯示'], ['hidden', '永遠隱藏']] },
+  ]],
+];
+const prefs = { ...PREFS, ...JSON.parse(localStorage.prefs || '{}') };
 
 const $ = id => document.getElementById(id);
 const sheet = $('sheet'), field = $('field');
@@ -126,6 +247,7 @@ async function poll() {
 }
 
 async function openMenu() {
+  toggleSettings(false);
   const list = await (await fetch('/sources')).json();
   // Before the microphone is allowed, a browser lists one nameless input, which stands for its default.
   const mics = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
@@ -136,10 +258,19 @@ async function openMenu() {
     + (list.devices.some(d => d.id !== OWN) ? '<h3>其他裝置</h3>' : '')
     + list.devices.filter(d => d.id !== OWN).map(d => item(d.id, d.label)).join('');
   $('menu').hidden = false;
+  $('mic').classList.add('on');
 }
 
-async function choose(id, mic, label) {
+function closeMenu() {
   $('menu').hidden = true;
+  $('mic').classList.remove('on');
+}
+
+// The corner shows only an icon, so the microphone followed is named where the pointer finds it.
+const named = label => ($('mic').title = `聆聽來源：${label}`);
+
+async function choose(id, mic, label) {
+  closeMenu();
   if (own) {
     own.stream.getTracks().forEach(track => track.stop());
     own.context.close();
@@ -148,7 +279,7 @@ async function choose(id, mic, label) {
   source = localStorage.source = id;
   lendError = '';
   if (song) load(null);
-  $('pick').textContent = label;
+  named(label);
   if (id === OWN) {
     localStorage.ownMic = mic;
     try {
@@ -170,7 +301,7 @@ async function lend(mic) {
   const tap = new AudioWorkletNode(context, 'tap');
   context.createMediaStreamSource(stream).connect(tap).connect(context.destination);
   const label = stream.getAudioTracks()[0].label || '這台裝置的麥克風';
-  $('pick').textContent = label;
+  named(label);
   let blocks = [], size = 0, sending = false;
   tap.port.onmessage = async ({ data }) => {
     blocks.push(data);
@@ -187,20 +318,140 @@ async function lend(mic) {
   own = { stream, context };
 }
 
-$('pick').onclick = () => ($('menu').hidden ? openMenu() : ($('menu').hidden = true));
+$('mic').onclick = () => ($('menu').hidden ? openMenu() : closeMenu());
 $('menu').onclick = e => {
   const b = e.target.closest('button');
   if (b) choose(b.dataset.id, b.dataset.mic, b.textContent);
 };
+$('gear').onclick = () => toggleSettings($('settings').hidden);
+$('settings').onclick = e => {
+  if (e.target === $('settings') || e.target.closest('#close')) return toggleSettings(false);
+  const b = e.target.closest('[data-key]');
+  if (b) setPref(b.dataset.key, b.dataset.value);
+};
+// A press anywhere else puts the microphone list away, and Esc puts away either.
+document.addEventListener('mousedown', e => { if (!$('menu').hidden && !e.target.closest('#menu, #mic')) closeMenu(); });
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  closeMenu();
+  toggleSettings(false);
+});
 // A browser starts sound only from a click, so a page reopened on this device's microphone waits for one.
 document.addEventListener('click', () => own && own.context.resume());
+
+let libraryTimer = 0;
+function toggleSettings(open) {
+  $('settings').hidden = !open;
+  $('gear').classList.toggle('on', open);
+  clearInterval(libraryTimer);
+  if (open) {
+    closeMenu();
+    drawSettings();
+    refreshLibrary();
+    libraryTimer = setInterval(refreshLibrary, 1000);
+  }
+  stir();
+}
+
+// The music library belongs to the computer running listen.py, and only a page open there may change it. A folder
+// being typed is left alone by the refresh each second.
+const PHASE = {
+  scan: () => '掃描資料夾…',
+  fingerprint: u => (u.total ? `計算新歌的指紋 ${u.done.toLocaleString()} / ${u.total.toLocaleString()}` : '比對檔案…'),
+  save: () => '存檔中…',
+};
+async function refreshLibrary() {
+  const lib = await (await fetch('/library')).json(), field = $('folder');
+  if (document.activeElement !== field && !field.dataset.edited) field.value = (lib.updating || lib).folder || '';
+  field.disabled = !lib.local || !!lib.updating;
+  $('sync').hidden = !lib.local;
+  $('sync').disabled = !!lib.updating;
+  $('libraryNote').textContent = lib.local ? '更新時只計算新加入的歌、移除刪掉的歌；換了資料夾會整個重建' : '只有執行 listen.py 的那台電腦能更改';
+  $('libraryInfo').textContent = lib.updating ? PHASE[lib.updating.phase](lib.updating)
+    : lib.error ? `沒有更新：${lib.error}`
+    : lib.songs ? `${lib.songs.toLocaleString()} 首，${new Date(lib.built * 1000).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })} 更新`
+    : '還沒有資料庫';
+}
+$('folder').oninput = () => ($('folder').dataset.edited = '1');
+$('sync').onclick = async () => {
+  const folder = $('folder').value.trim();
+  await fetch('/library', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folder }) });
+  delete $('folder').dataset.edited;
+  refreshLibrary();
+};
+
+function drawSettings() {
+  const control = ({ key, kind, title, choices }) => {
+    const value = prefs[key];
+    if (kind === 'switch') return `<button class="switch${value ? ' on' : ''}" data-key="${key}" data-value="${!value}" aria-label="${title}"></button>`;
+    if (kind === 'choice') {
+      return `<div class="choice">${choices.map(([v, label]) => `<button class="${v === value ? 'on' : ''}" data-key="${key}" data-value="${v}">${label}</button>`).join('')}</div>`;
+    }
+    const step = (sign, mark, name) => {
+      const next = Math.round((value + sign * SCALE_STEP) * 10) / 10;
+      return `<button data-key="${key}" data-value="${next}" aria-label="${name}"${next < SCALE_MIN || next > SCALE_MAX ? ' disabled' : ''}>${mark}</button>`;
+    };
+    return `<div class="stepper">${step(-1, '−', '縮小')}<span>${Math.round(value * 100)}%</span>${step(1, '+', '放大')}</div>`;
+  };
+  $('prefs').innerHTML = SETTINGS.map(([group, rows]) => `<h3>${group}</h3>` + rows.map(s => `<div class="setting${s.needs && !prefs[s.needs] ? ' off' : ''}">`
+      + `<div>${s.title}${s.note ? `<small>${s.note}</small>` : ''}</div>${control(s)}</div>`).join('')).join('');
+}
+
+// A setting takes effect at once and is kept for this device's next visit.
+function setPref(key, text) {
+  prefs[key] = typeof PREFS[key] === 'boolean' ? text === 'true' : typeof PREFS[key] === 'number' ? Number(text) : text;
+  localStorage.prefs = JSON.stringify(prefs);
+  drawSettings();
+  layout();
+  stir();
+}
+
+const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
+$('full').onclick = fullscreen;
+$('full').hidden = !document.fullscreenEnabled;
+// As in Sonora, a double click on the page itself goes in or out of fullscreen.
+document.addEventListener('dblclick', e => { if (!e.target.closest('#corner, #menu, #settings')) fullscreen(); });
+document.addEventListener('fullscreenchange', () => {
+  const full = !!document.fullscreenElement;
+  $('full').innerHTML = full ? ICON.leave : ICON.enter;
+  $('full').title = full ? '離開全螢幕' : '全螢幕';
+  stir();
+});
+
+// Wakes the corner, and in fullscreen sets it to rest again unless something open or under the pointer holds it up.
+let restTimer = 0, woke = null;
+function stir() {
+  clearTimeout(restTimer);
+  rest(false);
+  if (!document.fullscreenElement) return;
+  restTimer = setTimeout(() => {
+    if (!$('menu').hidden || !$('settings').hidden || $('corner').matches(':hover')) stir();
+    else rest(true);
+  }, REST);
+}
+
+function rest(on) {
+  const mode = prefs.autohide;
+  document.body.classList.toggle('idle', on);
+  document.body.classList.toggle('hide', !!document.fullscreenElement && (mode === 'hidden' || (mode === 'auto' && on)));
+  document.body.classList.toggle('tuck', on && mode !== 'shown');
+}
+
+addEventListener('mousemove', e => {
+  if (woke && Math.hypot(e.clientX - woke[0], e.clientY - woke[1]) < WAKE_TRAVEL) return;
+  woke = [e.clientX, e.clientY];
+  stir();
+});
+// Caught on the way down, so a press stirs the corner even when the control it lands on keeps it.
+for (const type of ['mousedown', 'wheel', 'keydown']) addEventListener(type, stir, true);
+$('dormant').addEventListener('mousedown', e => e.stopPropagation());
 
 async function start() {
   const list = await (await fetch('/sources')).json();
   const all = [...list.mics, ...list.devices];
   if (!source || (!source.startsWith('device:') && !all.some(s => s.id === source))) source = list.default;
   if (source === OWN) await choose(OWN, localStorage.ownMic || '', '這台裝置的麥克風');
-  else $('pick').textContent = (all.find(s => s.id === source) || { label: source }).label;
+  else named((all.find(s => s.id === source) || { label: source }).label);
   poll();
 }
 
@@ -245,8 +496,14 @@ function addRow(html) {
 }
 
 function layout() {
-  verse = VERSE * clamp(Math.min(innerWidth / FRAME_W, innerHeight / FRAME_H), 1, 2);
-  document.documentElement.style.setProperty('--cover', `${clamp(Math.min(innerHeight * 0.46, innerWidth * 0.34), 96, 520)}px`);
+  verse = VERSE * clamp(Math.min(innerWidth / FRAME_W, innerHeight / FRAME_H), 1, 2) * prefs.scale;
+  // Sonora's own cover size, then the setting's share of it, as far as its half of the window (the whole window for
+  // a song without lyrics) leaves room for it and the lines under it.
+  const natural = clamp(Math.min(innerHeight * 0.46, innerWidth * 0.34), 96, 520);
+  const room = Math.min(innerHeight * 0.72, (song && !song.lines.length ? innerWidth : innerWidth / 2) * 0.9);
+  const cover = clamp(natural * prefs.cover, 96, Math.max(room, 96));
+  document.documentElement.style.setProperty('--cover', `${cover}px`);
+  document.documentElement.style.setProperty('--side', cover / natural);
   sheet.style.fontSize = `${verse}px`;
   sheet.style.setProperty('--grow', (verse + GROWTH) / verse);
   tops = [];
@@ -299,7 +556,7 @@ function drawSheet(dt) {
     const blur = Math.round(verse * BLUR * softness / HAZE_STEP) * HAZE_STEP;
     show(row, 'translate', `0 ${row.y.toFixed(1)}px`);
     show(row, 'opacity', String(Math.round((1 - VEIL * softness) * 255) / 255));
-    show(row, 'filter', blur > HAZE_LEAST ? `blur(${blur}px)` : '');
+    show(row, 'filter', prefs.blur && blur > HAZE_LEAST ? `blur(${blur}px)` : '');
     show(row, 'class', 'row' + (i === act ? ' active' : i < act ? ' past' : ''));
   });
   if (intro) {
@@ -447,12 +704,14 @@ function setUpField() {
   for (const name of ['size', 't', 'stage', 'c0', 'c1', 'c2', 'c3', 'c4']) uniforms[name] = gl.getUniformLocation(program, name);
 }
 
-// The field drifts only while a song plays, and a new cover's colours wash in over about two seconds.
+// The field drifts only while a song plays, and a new cover's colours wash in over about two seconds. With the
+// ambient setting off every pool takes the stage's colour, which leaves the plain tinted dark.
 let fieldTime = 0, painted = null;
 function drawField(dt) {
-  if (drifting) fieldTime += dt;
+  if (drifting && prefs.motion) fieldTime += dt;
   const wash = 1 - Math.exp(-dt / 0.8);
-  painted = painted ? painted.map((c, i) => c.map((v, k) => v + (colors[i][k] - v) * wash)) : colors;
+  const goal = prefs.ambient ? colors : colors.map(() => colors[0]);
+  painted = painted ? painted.map((c, i) => c.map((v, k) => v + (goal[i][k] - v) * wash)) : goal;
   gl.viewport(0, 0, field.width, field.height);
   gl.uniform2f(uniforms.size, field.width, field.height);
   gl.uniform1f(uniforms.t, fieldTime);
@@ -470,6 +729,10 @@ function frame(now) {
 }
 
 if (gl) setUpField();
+$('gear').innerHTML = ICON.gear;
+$('mic').innerHTML = ICON.mic;
+$('full').innerHTML = ICON.enter;
+$('close').innerHTML = ICON.close;
 tint(null);
 layout();
 addEventListener('resize', layout);

@@ -4,6 +4,7 @@ is the playback position, which is what lets lyrics line up.
 
 The parameters (8 kHz mono, 512-point FFT, 32-bit integers) are chosen so an ESP32 can compute the same hashes and
 search the same database file from an SD card."""
+import os
 import pathlib
 import subprocess
 import sys
@@ -28,7 +29,9 @@ QUERY_SHIFTS = 4             # a recording's frames fall anywhere between the da
 TOP = 5                      # candidates a match returns: the same recording is often kept in more than one file
 SAME_PLACE = 9               # frames (~0.3 s): a song's votes this close together are one placement that rounding split
 
+AUDIO = {".flac", ".mp3", ".m4a", ".wav", ".aiff", ".aif", ".ogg", ".opus", ".wma", ".ape", ".dsf"}
 DB_DIR = pathlib.Path(__file__).with_name("db")
+HASHES, SONGS, FOLDER = DB_DIR / "hashes.bin", DB_DIR / "songs.txt", DB_DIR / "folder.txt"
 
 
 def decode(path):
@@ -84,16 +87,19 @@ def _fingerprint_file(path):
         return None
 
 
-def build(paths):
+def scan(folder):
+    """Every audio file under `folder`, in a fixed order."""
+    return sorted(str(p) for p in pathlib.Path(folder).rglob("*") if p.suffix.lower() in AUDIO and p.is_file())
+
+
+def build(paths, progress):
     """The paths that made it in, and database arrays sorted by hash; each value is song index << T_BITS | frame.
-    A file that cannot be used is reported and left out, so one damaged file does not stop a whole library."""
-    if len(paths) >= 1 << (32 - T_BITS):
-        raise ValueError(f"{len(paths)} songs is more than the database format holds")
-    kept, hs, vs = [], [], []
+    A file that cannot be used is reported and left out, so one damaged file does not stop a whole library.
+    progress(n, len(paths)) is told as each file is done."""
+    kept, hs, vs = [], [np.zeros(0, np.uint32)], [np.zeros(0, np.uint32)]  # no file at all makes an empty database
     with ThreadPoolExecutor(BUILD_WORKERS) as pool:
         for n, (path, r) in enumerate(zip(paths, pool.map(_fingerprint_file, paths)), 1):
-            if n % 200 == 0:
-                print(f"{n}/{len(paths)}", file=sys.stderr, flush=True)
+            progress(n, len(paths))
             if r is None:
                 continue
             h, t = r
@@ -108,16 +114,43 @@ def build(paths):
     return kept, h[order], v[order]
 
 
-def save(paths, h, v):
+def update(present, paths, h, v, progress):
+    """The database for the audio files `present` now, from the one built before (`paths`, `h`, `v`): a file still
+    there keeps its hashes, a file gone loses them, and only a new file is fingerprinted. A file seen before is not
+    looked at again, since retagging it (lyrics, names) leaves its sound alone. progress follows the new files."""
+    if len(present) >= 1 << (32 - T_BITS):
+        raise ValueError(f"{len(present)} 首超過資料庫格式能放的 {1 << (32 - T_BITS)} 首")
+    there = set(present)
+    stays = np.array([p in there for p in paths], dtype=bool)
+    renumber = np.cumsum(stays) - 1  # a staying song's index among the ones that stay
+    song = (v >> T_BITS).astype(np.int64)
+    keep = stays[song]
+    h, v = h[keep], renumber[song[keep]].astype(np.uint32) << T_BITS | v[keep] & ((1 << T_BITS) - 1)
+    kept = [p for p, s in zip(paths, stays) if s]
+    seen = set(paths)
+    added, new_h, new_v = build([p for p in present if p not in seen], progress)
+    new_v = new_v + np.uint32(len(kept) << T_BITS)
+    at = np.searchsorted(h, new_h, "right")
+    return kept + added, np.insert(h, at, new_h), np.insert(v, at, new_v)
+
+
+def save(folder, paths, h, v):
+    """Writes the database built from the audio files under `folder`. Each file is written beside the old one and only
+    then put in its place, so a build stopped halfway leaves the previous database whole."""
     DB_DIR.mkdir(exist_ok=True)
-    np.stack([h, v], axis=1).astype("<u4").tofile(DB_DIR / "hashes.bin")
-    (DB_DIR / "songs.txt").write_text("\n".join(map(str, paths)), encoding="utf-8")
+    staged = {path: path.with_name(path.name + ".new") for path in (HASHES, SONGS, FOLDER)}
+    np.stack([h, v], axis=1).astype("<u4").tofile(staged[HASHES])
+    staged[SONGS].write_text("\n".join(map(str, paths)), encoding="utf-8")
+    staged[FOLDER].write_text(str(folder), encoding="utf-8")
+    for path, new in staged.items():
+        os.replace(new, path)
 
 
 def load():
-    """Song paths and the hash and value arrays."""
-    a = np.fromfile(DB_DIR / "hashes.bin", "<u4").reshape(-1, 2)
-    return (DB_DIR / "songs.txt").read_text(encoding="utf-8").splitlines(), np.ascontiguousarray(a[:, 0]), np.ascontiguousarray(a[:, 1])
+    """The folder the database was built from, its song paths, and the hash and value arrays."""
+    a = np.fromfile(HASHES, "<u4").reshape(-1, 2)
+    return (FOLDER.read_text(encoding="utf-8").strip(), SONGS.read_text(encoding="utf-8").splitlines(),
+            np.ascontiguousarray(a[:, 0]), np.ascontiguousarray(a[:, 1]))
 
 
 def hits(db_h, db_v, h, t):

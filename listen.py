@@ -215,7 +215,11 @@ def cover(path):
 class App:
     def __init__(self):
         self.status = "載入資料庫…"
-        self.paths = []
+        self.folder = None       # the music folder the database was built from
+        self.db = None           # (song paths, hashes, values), replaced whole when the library is updated
+        self.updating = None     # while it is: {"folder", "phase", "done", "total"}
+        self.library_error = None
+        self.busy = threading.Lock()  # held by the one update that may run at a time
         self.sources = {}        # "mic:<name>" for this machine's microphones, "device:<id>" for a device's own
         self.starting = threading.Lock()
 
@@ -248,20 +252,65 @@ class App:
         """Sound a device sent from its own microphone, `end` being its newest sample's time in the device's clock."""
         self.sources.setdefault(key, Source(label)).hear(samples, end)
 
+    def library(self, local):
+        """What the settings show of the music library, and whether the page asking may change it."""
+        return {"folder": self.folder, "songs": len(self.db[0]) if self.db else 0,
+                "built": fp.HASHES.stat().st_mtime if self.db else None,
+                "updating": self.updating, "error": self.library_error, "local": local}
+
+    def update_library(self, folder):
+        """Brings the database in line with the audio files under `folder` in the background, matching on the old one
+        until the new one is saved. Another request while one runs is ignored."""
+        if not self.busy.acquire(blocking=False):
+            return
+        self.library_error = None
+        self.updating = {"folder": folder, "phase": "scan", "done": 0, "total": 0}
+        threading.Thread(target=self._update, args=(folder,), daemon=True).start()
+
+    def _update(self, folder):
+        try:
+            if not pathlib.Path(folder).is_dir():
+                raise ValueError(f"找不到資料夾：{folder}")
+            present = fp.scan(folder)
+            if not present:  # a folder chosen by mistake would otherwise empty the database
+                raise ValueError(f"這個資料夾裡沒有音樂檔：{folder}")
+            paths, h, v = self.db or ([], np.zeros(0, np.uint32), np.zeros(0, np.uint32))
+            paths, h, v = fp.update(present, paths, h, v, self._progress)
+            self.updating = {**self.updating, "phase": "save"}
+            fp.save(folder, paths, h, v)
+            self.folder, self.db, self.status = folder, (paths, h, v), "聆聽中…"
+        except Exception as e:  # the update's own boundary: what stopped it shows in the settings, and in the console
+            self.library_error = str(e)
+            raise
+        finally:
+            self.updating = None
+            self.busy.release()
+
+    def _progress(self, done, total):
+        self.updating = {**self.updating, "phase": "fingerprint", "done": done, "total": total}
+
     def run(self):
         try:
-            self.paths, db_h, db_v = fp.load()
-            self.status = "聆聽中…"
-            due = time.monotonic()
+            if fp.HASHES.exists():
+                folder, paths, h, v = fp.load()
+                self.folder, self.db, self.status = folder, (paths, h, v), "聆聽中…"
+            else:
+                self.status = "還沒有音樂庫：到右下角的設定選擇音樂資料夾"
+            due, last = time.monotonic(), self.db
             while True:
                 now = time.monotonic()
                 due = max(due + STEP, now)  # counted from the last start: matching itself takes a good part of STEP
                 time.sleep(due - now)
+                db = self.db
+                if db is not last:  # songs are numbered anew with each database, so every source starts over
+                    for source in list(self.sources.values()):
+                        source.tracker, source.playing = Tracker(), None
+                    last = db
                 for key, source in list(self.sources.items()):
                     if key.startswith("device:") and time.monotonic() - source.heard > QUIET:
                         del self.sources[key]
-                    else:
-                        source.follow(self.paths, db_h, db_v)
+                    elif db:
+                        source.follow(*db)
         except Exception as e:
             self.status = f"出錯了：{e}"
             raise
@@ -294,7 +343,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json(app.state(query["source"]))
         elif url.path == "/sources":
             self._json(app.listing())
-        elif url.path.startswith("/cover/") and (found := cover(app.paths[int(url.path[7:])])):
+        elif url.path == "/library":
+            self._json(app.library(self._local()))
+        elif url.path.startswith("/cover/") and (found := self._cover(app, int(url.path[7:]))):
             self._send(*found)
         else:
             self.send_error(404)
@@ -308,8 +359,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             app.hear(query["source"], f"{query['label']}（{self.client_address[0]}）",
                      np.frombuffer(body, "<i2").astype(np.float32), float(query["end"]))
             self._send(b"", "text/plain")
+        elif url.path == "/library" and self._local() and self.headers["Content-Type"] == "application/json":
+            # Only this computer's own page changes the library: a page of another site cannot send JSON here without
+            # the browser asking first, which listen.py never answers.
+            app.update_library(json.loads(self.rfile.read(int(self.headers["Content-Length"])))["folder"])
+            self._send(b"", "text/plain")
         else:
             self.send_error(404)
+
+    def _local(self):
+        return ipaddress.ip_address(self.client_address[0]).is_loopback
+
+    @staticmethod
+    def _cover(app, index):
+        """The cover of song `index`, or None once the database it was numbered in has been replaced."""
+        paths = app.db[0] if app.db else []
+        return cover(paths[index]) if index < len(paths) else None
 
     def _parse(self):
         """The app, the URL and its query; the URL is None for a client outside private networks, which is refused.
