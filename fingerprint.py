@@ -1,0 +1,151 @@
+"""Landmark audio fingerprints: spectral peaks are paired into hashes, and a recording is matched by voting on
+the time difference between where a hash sits in the recording and where it sits in a song. The winning difference
+is the playback position, which is what lets lyrics line up.
+
+The parameters (8 kHz mono, 512-point FFT, 32-bit integers) are chosen so an ESP32 can compute the same hashes and
+search the same database file from an SD card."""
+import pathlib
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+
+SR = 8000
+N_FFT = 512
+HOP = 256                    # 32 ms per frame
+F_LO, F_HI = 6, 256          # about 94 Hz to 4 kHz: small speakers and cheap mics lose the deep bass, and bins must fit in 8 bits
+PEAK_T, PEAK_F = 10, 10      # a peak is the loudest point within ±10 frames and ±10 bins
+FLOOR_DB = 60                # nothing this far below the loudest point counts, so digital silence yields no peaks
+EPS = 1e-3                   # added to magnitudes before the log, so silence is a finite floor
+FANOUT = 3                   # each peak pairs with the next 3 peaks in later frames
+DT_MAX = 63                  # frame distance of a pair fits in 6 bits (about 2 s)
+T_BITS = 18                  # a database value is song << 18 | frame: 2^18 frames is 2.3 hours, leaving 14 bits (16384 songs)
+BUILD_WORKERS = 4            # ffmpeg decodes a file on one core and decoding is most of the build time, so files go side by side
+QUERY_SHIFTS = 4             # a recording's frames fall anywhere between the database's, which moves peaks by a frame and breaks hashes
+TOP = 5                      # candidates a match returns: the same recording is often kept in more than one file
+SAME_PLACE = 9               # frames (~0.3 s): a song's votes this close together are one placement that rounding split
+
+DB_DIR = pathlib.Path(__file__).with_name("db")
+
+
+def decode(path):
+    """Any file ffmpeg can read, as 8 kHz mono samples."""
+    out = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(out, "<i2").astype(np.float32)
+
+
+def peaks(x):
+    """Frame and bin of each spectral peak, in time order."""
+    frames = sliding_window_view(x, N_FFT)[::HOP] * np.hanning(N_FFT).astype(np.float32)
+    s = 20 * np.log10(np.abs(np.fft.rfft(frames))[:, F_LO:F_HI] + EPS)
+    p = np.pad(s, ((PEAK_T, PEAK_T), (PEAK_F, PEAK_F)), constant_values=-np.inf)
+    m = sliding_window_view(sliding_window_view(p, 2 * PEAK_F + 1, axis=1).max(-1), 2 * PEAK_T + 1, axis=0).max(-1)
+    floor = max(s.max() - FLOOR_DB, 20 * np.log10(EPS))  # the second term keeps all-silent audio (a muted mic) from making every bin a peak
+    t, f = np.nonzero((s == m) & (s > floor))
+    return t, f + F_LO
+
+
+def fingerprint(x):
+    """Hashes (f1 << 14 | f2 << 6 | dt) and the frame of each one's first peak."""
+    t, f = peaks(x)
+    first_later = np.searchsorted(t, t + 1)
+    hs, ts = [], []
+    for k in range(FANOUT):
+        j = first_later + k
+        ok = j < len(t)
+        dt = t[j[ok]] - t[ok]
+        ok[ok] = dt <= DT_MAX
+        j = j[ok]
+        hs.append(f[ok] << 14 | f[j] << 6 | (t[j] - t[ok]))
+        ts.append(t[ok])
+    return np.concatenate(hs).astype(np.uint32), np.concatenate(ts)
+
+
+def query(x):
+    """Hashes of a recording taken at QUERY_SHIFTS sub-frame offsets, with times in (fractional) frames from its start."""
+    hs, ts = [], []
+    for k in range(QUERY_SHIFTS):
+        shift = k * HOP // QUERY_SHIFTS
+        h, t = fingerprint(x[shift:])
+        hs.append(h)
+        ts.append(t + shift / HOP)
+    return np.concatenate(hs), np.concatenate(ts)
+
+
+def _fingerprint_file(path):
+    try:
+        return fingerprint(decode(path))
+    except subprocess.CalledProcessError as e:
+        print(f"skipped {path}: {e.stderr.decode(errors='replace').strip()}", file=sys.stderr)
+        return None
+
+
+def build(paths):
+    """The paths that made it in, and database arrays sorted by hash; each value is song index << T_BITS | frame.
+    A file that cannot be used is reported and left out, so one damaged file does not stop a whole library."""
+    if len(paths) >= 1 << (32 - T_BITS):
+        raise ValueError(f"{len(paths)} songs is more than the database format holds")
+    kept, hs, vs = [], [], []
+    with ThreadPoolExecutor(BUILD_WORKERS) as pool:
+        for n, (path, r) in enumerate(zip(paths, pool.map(_fingerprint_file, paths)), 1):
+            if n % 200 == 0:
+                print(f"{n}/{len(paths)}", file=sys.stderr, flush=True)
+            if r is None:
+                continue
+            h, t = r
+            if len(t) and t.max() >= 1 << T_BITS:
+                print(f"skipped {path}: longer than the database format holds", file=sys.stderr)
+                continue
+            hs.append(h)
+            vs.append(np.uint32(len(kept)) << T_BITS | t.astype(np.uint32))
+            kept.append(path)
+    h, v = np.concatenate(hs), np.concatenate(vs)
+    order = np.argsort(h, kind="stable")
+    return kept, h[order], v[order]
+
+
+def save(paths, h, v):
+    DB_DIR.mkdir(exist_ok=True)
+    np.stack([h, v], axis=1).astype("<u4").tofile(DB_DIR / "hashes.bin")
+    (DB_DIR / "songs.txt").write_text("\n".join(map(str, paths)), encoding="utf-8")
+
+
+def load():
+    """Song paths and the hash and value arrays."""
+    a = np.fromfile(DB_DIR / "hashes.bin", "<u4").reshape(-1, 2)
+    return (DB_DIR / "songs.txt").read_text(encoding="utf-8").splitlines(), np.ascontiguousarray(a[:, 0]), np.ascontiguousarray(a[:, 1])
+
+
+def hits(db_h, db_v, h, t):
+    """For every database hash a recording's hashes hit: the song index, and the (fractional) frame of that song at
+    which the recording would start."""
+    lo = np.searchsorted(db_h, h, "left")
+    n = np.searchsorted(db_h, h, "right") - lo
+    q = np.repeat(np.arange(len(h)), n)
+    v = db_v[np.repeat(lo - np.cumsum(n) + n, n) + np.arange(n.sum())]
+    return (v >> T_BITS).astype(np.int64), (v & ((1 << T_BITS) - 1)) - t[q]
+
+
+def support(song, diff, which, frame):
+    """Votes among hits() for song `which` starting at `frame`, give or take SAME_PLACE. Keeping hold of a song already
+    found needs only a few: chance rarely lands on one given song at one given place, while finding a song among
+    all of them has to outvote every lookalike."""
+    return int(np.count_nonzero((song == which) & (np.abs(diff - frame) <= SAME_PLACE)))
+
+
+def match(song, diff):
+    """The TOP best placements among hits() as (song index, frame in that song where the recording starts, votes),
+    most votes first. A song shows up again at another place it matches, such as a repeated chorus, so a match can
+    be weighed against its rivals. The frame is fractional: the average over the placement's votes."""
+    keys, inverse, votes = np.unique(song << 20 | (np.rint(diff).astype(np.int64) + (1 << 19)), return_inverse=True, return_counts=True)
+    songs, places = keys >> 20, (keys & 0xFFFFF) - (1 << 19)
+    picked = []
+    for b in np.argsort(-votes, kind="stable"):
+        if not any(songs[b] == songs[p] and abs(places[b] - places[p]) <= SAME_PLACE for p in picked):
+            picked.append(b)
+            if len(picked) == TOP:
+                break
+    return [(int(songs[b]), float(diff[inverse == b].mean()), int(votes[b])) for b in picked]

@@ -1,0 +1,4 @@
+db/
+cert/
+__pycache__/
+hits.csv

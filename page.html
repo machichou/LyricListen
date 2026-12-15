@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Lyric Listen</title>
+<!-- The look follows Sonora's fullscreen player (github.com/sonorahq/sonora): its lyrics sheet, its ambient
+     field and its cover palette, with the numbers taken from its source. -->
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body {
+    height: 100%; overflow: hidden; background: #050505; color: var(--fg); cursor: default; user-select: none;
+    font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft JhengHei UI", "Yu Gothic UI", sans-serif;
+  }
+  #field { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #side {
+    position: fixed; left: 0; top: 0; width: 50vw; height: 100vh; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 1.25rem; transition: opacity .4s, translate .6s cubic-bezier(.16, 1, .3, 1);
+  }
+  /* A song without synced lyrics has nothing for the right half, so its cover moves to the middle. */
+  body.wordless #side { translate: 25vw 0; }
+  #cover {
+    width: var(--cover); height: var(--cover); border-radius: calc(var(--cover) * .03); object-fit: cover;
+    background: rgba(255, 255, 255, .06); box-shadow: 0 16px 48px rgba(0, 0, 0, .45);
+  }
+  /* Sonora shadows the title and artist only enough to hold them where something bright passes behind. */
+  #meta { width: var(--cover); text-align: center; text-shadow: 0 0 2px rgba(0, 0, 0, .45), 0 0 8px rgba(0, 0, 0, .45); }
+  #title, #artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #title { font-size: 24px; font-weight: 600; }
+  #artist { margin-top: .25rem; font-size: 15px; color: var(--quiet); }
+  #seek {
+    width: calc(var(--cover) * .82); display: flex; align-items: center; gap: .75rem;
+    font-size: 12.5px; color: var(--quiet); font-variant-numeric: tabular-nums;
+  }
+  #bar { position: relative; flex: 1; height: 4px; border-radius: 2px; background: rgba(250, 250, 250, .2); }
+  #fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--fg); }
+  #knob { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--fg); }
+  #sheet { position: fixed; left: 50vw; top: 0; width: 42vw; height: 100vh; transition: opacity .4s; }
+  .row {
+    position: absolute; left: 0; right: 0; top: 0; padding: .15em .45em; line-height: 1.25; font-weight: 600;
+    transform-origin: left center; color: var(--ahead); will-change: translate, filter, opacity;
+    transition: color .2s cubic-bezier(.16, 1, .3, 1), scale .2s cubic-bezier(.16, 1, .3, 1);
+  }
+  .row.past { color: var(--past); }
+  .row.active { color: var(--fg); scale: var(--grow); }
+  .notes { display: flex; gap: .5rem; padding: .3em 0; }
+  .notes svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #status { position: fixed; inset: 0; display: grid; place-items: center; font-size: 28px; font-weight: 600; color: var(--quiet); }
+  .hidden { opacity: 0; }
+  /* The microphone picker, the way Roon picks a zone: a pill in the corner that opens a list. */
+  #pick {
+    position: fixed; top: 16px; right: 16px; z-index: 2; max-width: 40vw; padding: 7px 14px; border: 0; border-radius: 999px;
+    background: rgba(255, 255, 255, .1); color: var(--quiet); font: inherit; font-size: 13px; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; backdrop-filter: blur(12px);
+  }
+  #pick:hover { background: rgba(255, 255, 255, .16); color: var(--fg); }
+  #menu {
+    position: fixed; top: 56px; right: 16px; z-index: 2; width: min(380px, 90vw); max-height: 70vh; overflow: auto; padding: 6px;
+    border-radius: 12px; background: rgba(20, 20, 20, .92); box-shadow: 0 16px 48px rgba(0, 0, 0, .5); backdrop-filter: blur(16px); font-size: 14px;
+  }
+  #menu[hidden] { display: none; }
+  #menu h3 { padding: 10px 10px 4px; font-size: 12px; font-weight: 600; color: var(--quiet); }
+  #menu button {
+    display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--fg);
+    font: inherit; text-align: left; cursor: pointer;
+  }
+  #menu button:hover { background: rgba(255, 255, 255, .08); }
+  #menu button.on { background: rgba(255, 255, 255, .14); }
+</style>
+</head>
+<body>
+<canvas id="field"></canvas>
+<div id="side" class="hidden">
+  <img id="cover" alt="">
+  <div id="meta"><div id="title"></div><div id="artist"></div></div>
+  <div id="seek"><span id="elapsed">0:00</span><div id="bar"><div id="fill"></div><div id="knob"></div></div><span id="length">0:00</span></div>
+</div>
+<div id="sheet" class="hidden"></div>
+<div id="status"></div>
+<button id="pick"></button>
+<div id="menu" hidden></div>
+<script>
+// The sung line rests this far down the sheet; the others fade and blur with their distance from it.
+const PIN = 0.3, HAZE = 0.45, VEIL = 0.3, BLUR = 0.13, HAZE_STEP = 0.25, HAZE_LEAST = 0.3;
+const QUIET = 0.56, PAST = QUIET * 0.4, AHEAD = QUIET * 0.6;
+// A first line this late gets a row of notes that light up through the intro.
+const INSTRUMENTAL_BREAK = 5;
+// Each row springs to its place on its own, and rows still to arrive spring slower, so the sheet moves as a wave.
+const ROW_STIFFNESS = 210, ROW_DAMPING = 22, LAG_STAGGER = 0.35, STALL = 0.064;
+// Sonora's fullscreen verse: its title text (24 px) plus 3, at a 1152 x 648 frame, grown with the window up to twice.
+const VERSE = 27, FRAME_W = 1152, FRAME_H = 648, GROWTH = 2;
+// Room between rows, as a share of the verse size, measured off Sonora's own fullscreen lyrics.
+const GAP = 0.2;
+const POLL = 500;
+const NOTE = '<svg viewBox="0 0 24 24"><circle cx="8" cy="17" r="3.5"/><path d="M11.5 17V3.5l6 3"/></svg>';
+
+const $ = id => document.getElementById(id);
+const sheet = $('sheet'), field = $('field');
+const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
+let song = null, clock = 0, clockAt = 0, rows = [], tops = [], verse = VERSE, intro = false, drifting = false;
+
+const position = () => clock + performance.now() / 1000 - clockAt;
+const clockText = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+// The microphone this page follows, by listen.py's name for it. This device's own is OWN, and while it is followed
+// its sound goes to listen.py stamped with this page's clock, so the song's 0:00 comes back in that clock.
+const OWN = localStorage.ownId || (localStorage.ownId = `device:${crypto.randomUUID()}`);
+const SEND = 800;  // samples (0.1 s at 8 kHz) per upload
+const TAP = `registerProcessor('tap', class extends AudioWorkletProcessor {
+  process(inputs) { if (inputs[0][0]) this.port.postMessage(inputs[0][0].slice()); return true; }
+});`;
+let source = localStorage.source, own = null, lendError = '';
+
+async function poll() {
+  try {
+    const state = await (await fetch(`/state?source=${encodeURIComponent(source)}`)).json();
+    const now = performance.now() / 1000;
+    if (state.song) [clock, clockAt] = [source === OWN ? now - state.start : state.position, now];
+    if ((state.song ? state.song.id : null) !== (song ? song.id : null)) load(state.song);
+    const waiting = lendError || (own && own.context.state !== 'running' ? '點一下畫面，開始用這台裝置的麥克風' : state.status);
+    $('status').textContent = state.song ? '' : waiting;
+  } catch (e) {
+    if (song) load(null);
+    $('status').textContent = `連不到 listen.py：${e.message}`;
+  }
+  setTimeout(poll, POLL);
+}
+
+async function openMenu() {
+  const list = await (await fetch('/sources')).json();
+  // Before the microphone is allowed, a browser lists one nameless input, which stands for its default.
+  const mics = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+  const item = (id, label, mic = '') =>
+    `<button class="${id === source && (id !== OWN || mic === localStorage.ownMic) ? 'on' : ''}" data-id="${id}" data-mic="${mic}">${escape(label)}</button>`;
+  $('menu').innerHTML = '<h3>執行 listen.py 的電腦</h3>' + list.mics.map(m => item(m.id, m.label)).join('')
+    + '<h3>這台裝置</h3>' + mics.map(m => item(OWN, m.label || '這台裝置的麥克風', m.deviceId)).join('')
+    + (list.devices.some(d => d.id !== OWN) ? '<h3>其他裝置</h3>' : '')
+    + list.devices.filter(d => d.id !== OWN).map(d => item(d.id, d.label)).join('');
+  $('menu').hidden = false;
+}
+
+async function choose(id, mic, label) {
+  $('menu').hidden = true;
+  if (own) {
+    own.stream.getTracks().forEach(track => track.stop());
+    own.context.close();
+    own = null;
+  }
+  source = localStorage.source = id;
+  lendError = '';
+  if (song) load(null);
+  $('pick').textContent = label;
+  if (id === OWN) {
+    localStorage.ownMic = mic;
+    try {
+      await lend(mic);
+    } catch (e) {
+      lendError = `用不了這台裝置的麥克風：${e.message}`;
+    }
+  }
+}
+
+// Sends this device's microphone to listen.py, downsampled to 8 kHz by the browser itself. Speech processing is off,
+// since echo cancelling and noise suppression take music apart. Each upload carries the clock time of its newest sample.
+async function lend(mic) {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { deviceId: mic ? { exact: mic } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
+  const context = new AudioContext({ sampleRate: 8000 });
+  await context.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP], { type: 'text/javascript' })));
+  const tap = new AudioWorkletNode(context, 'tap');
+  context.createMediaStreamSource(stream).connect(tap).connect(context.destination);
+  const label = stream.getAudioTracks()[0].label || '這台裝置的麥克風';
+  $('pick').textContent = label;
+  let blocks = [], size = 0, sending = false;
+  tap.port.onmessage = async ({ data }) => {
+    blocks.push(data);
+    size += data.length;
+    if (size < SEND || sending) return;
+    const end = performance.now() / 1000, samples = new Int16Array(size);
+    let at = 0;
+    for (const block of blocks) for (const x of block) samples[at++] = clamp(x, -1, 1) * 32767;
+    [blocks, size, sending] = [[], 0, true];
+    const query = `source=${encodeURIComponent(OWN)}&end=${end}&label=${encodeURIComponent(label)}`;
+    await fetch(`/hear?${query}`, { method: 'POST', body: samples.buffer }).catch(() => {});  // poll() reports a lost listen.py
+    sending = false;
+  };
+  own = { stream, context };
+}
+
+$('pick').onclick = () => ($('menu').hidden ? openMenu() : ($('menu').hidden = true));
+$('menu').onclick = e => {
+  const b = e.target.closest('button');
+  if (b) choose(b.dataset.id, b.dataset.mic, b.textContent);
+};
+// A browser starts sound only from a click, so a page reopened on this device's microphone waits for one.
+document.addEventListener('click', () => own && own.context.resume());
+
+async function start() {
+  const list = await (await fetch('/sources')).json();
+  const all = [...list.mics, ...list.devices];
+  if (!source || (!source.startsWith('device:') && !all.some(s => s.id === source))) source = list.default;
+  if (source === OWN) await choose(OWN, localStorage.ownMic || '', '這台裝置的麥克風');
+  else $('pick').textContent = (all.find(s => s.id === source) || { label: source }).label;
+  poll();
+}
+
+function load(next) {
+  song = next;
+  drifting = !!next;
+  document.title = next ? [next.title, next.artist].filter(Boolean).join(' - ') : 'Lyric Listen';
+  $('side').classList.toggle('hidden', !next);
+  sheet.classList.toggle('hidden', !next);
+  sheet.replaceChildren();
+  rows = [];
+  if (!next) return tint(null);
+  $('title').textContent = next.title;
+  $('artist').textContent = next.artist;
+  $('length').textContent = clockText(next.duration);
+  const cover = $('cover');
+  cover.onload = () => tint(palette(cover));
+  cover.onerror = () => { cover.removeAttribute('src'); tint(null); };
+  cover.src = `/cover/${next.id}`;
+  document.body.classList.toggle('wordless', !next.lines.length);
+  intro = next.lines.length > 0 && next.lines[0][0] >= INSTRUMENTAL_BREAK;
+  if (intro) addRow(`<div class="notes">${NOTE.repeat(3)}</div>`);
+  for (const [, text] of next.lines) addRow(escape(text));
+  layout();
+  rows.forEach((row, i) => { row.y = goal(i, active(position())); row.v = 0; });
+  // A sheet settling on a new song comes in through a blur, as Sonora's does.
+  sheet.animate([{ filter: `blur(${verse * 0.2}px)`, opacity: 0.5 }, { filter: 'blur(0)', opacity: 1 }], { duration: 400, easing: 'ease-out' });
+}
+
+function escape(text) {
+  const span = document.createElement('span');
+  span.textContent = text;
+  return span.innerHTML;
+}
+
+function addRow(html) {
+  const el = document.createElement('div');
+  el.className = 'row';
+  el.innerHTML = html;
+  sheet.append(el);
+  rows.push({ el, y: 0, v: 0, shown: {} });
+}
+
+function layout() {
+  verse = VERSE * clamp(Math.min(innerWidth / FRAME_W, innerHeight / FRAME_H), 1, 2);
+  document.documentElement.style.setProperty('--cover', `${clamp(Math.min(innerHeight * 0.46, innerWidth * 0.34), 96, 520)}px`);
+  sheet.style.fontSize = `${verse}px`;
+  sheet.style.setProperty('--grow', (verse + GROWTH) / verse);
+  tops = [];
+  let top = 0;
+  for (const row of rows) {
+    tops.push(top);
+    top += row.el.offsetHeight + verse * GAP;
+  }
+  field.width = Math.ceil(innerWidth / 4);
+  field.height = Math.ceil(innerHeight / 4);
+}
+
+// The row being sung, the intro's notes before the first line, or -1 before anything is.
+function active(pos) {
+  const lines = song.lines;
+  if (intro && pos < lines[0][0]) return 0;
+  let i = -1;
+  while (i + 1 < lines.length && lines[i + 1][0] <= pos) i++;
+  return i < 0 ? -1 : i + (intro ? 1 : 0);
+}
+
+const goal = (i, act) => innerHeight * PIN - tops[Math.max(act, 0)] + tops[i];
+
+function spring(row, target, stiffness, damping, dt) {
+  const steps = Math.max(1, Math.ceil(dt / 0.004)), h = dt / steps;
+  for (let i = 0; i < steps; i++) {
+    row.v += (-stiffness * (row.y - target) - damping * row.v) * h;
+    row.y += row.v * h;
+  }
+}
+
+// Style writes cost a restyle even when nothing changed, so each row keeps what it last showed.
+function show(row, key, value) {
+  if (row.shown[key] === value) return;
+  row.shown[key] = value;
+  if (key === 'class') row.el.className = value;
+  else row.el.style[key] = value;
+}
+
+function drawSheet(dt) {
+  const pos = position(), height = innerHeight, pin = height * PIN, act = active(pos);
+  rows.forEach((row, i) => {
+    const target = goal(i, act);
+    if (Math.abs(target - row.y) > height) [row.y, row.v] = [target, 0];
+    const along = clamp(row.y / height, 0, 1);
+    const f = 1 - LAG_STAGGER * (target < row.y ? along : 1 - along);
+    spring(row, target, ROW_STIFFNESS * f * f, ROW_DAMPING * f, dt);
+    const travel = row.y - pin, reach = travel >= 0 ? height * (1 - PIN) : height * PIN;
+    const softness = i === act ? 0 : Math.pow(Math.min(Math.abs(travel) / reach, 1), HAZE);
+    const blur = Math.round(verse * BLUR * softness / HAZE_STEP) * HAZE_STEP;
+    show(row, 'translate', `0 ${row.y.toFixed(1)}px`);
+    show(row, 'opacity', String(Math.round((1 - VEIL * softness) * 255) / 255));
+    show(row, 'filter', blur > HAZE_LEAST ? `blur(${blur}px)` : '');
+    show(row, 'class', 'row' + (i === act ? ' active' : i < act ? ' past' : ''));
+  });
+  if (intro) {
+    const progress = clamp(pos / song.lines[0][0], 0, 1);
+    rows[0].el.querySelectorAll('svg').forEach((note, k) => {
+      const lit = clamp(progress * 3 - k, 0, 1);
+      note.style.color = act === 0 ? `rgba(var(--fg-rgb), ${AHEAD + (1 - AHEAD) * lit})` : '';
+    });
+  }
+  const done = clamp(pos / song.duration, 0, 1);
+  $('fill').style.width = $('knob').style.left = `${done * 100}%`;
+  $('elapsed').textContent = clockText(clamp(pos, 0, song.duration));
+}
+
+// The cover's leading hue and runner-up, the way Sonora's palette sampler finds them: 24 hue bins over about
+// 6000 pixels, each weighted by saturation and lifted by lightness so a cover's highlights win over its blacks.
+function palette(img) {
+  const n = 77, canvas = document.createElement('canvas');
+  canvas.width = canvas.height = n;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  context.drawImage(img, 0, 0, n, n);
+  const data = context.getImageData(0, 0, n, n).data;
+  const bins = Array.from({ length: 24 }, () => ({ w: 0, n: 0, x: 0, y: 0, s: 0, l: 0 }));
+  let sampled = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    sampled++;
+    const [h, s, l] = rgbToHsl(data[i] / 255, data[i + 1] / 255, data[i + 2] / 255);
+    if (s < 0.14 || l < 0.10 || l > 0.94) continue;
+    const bin = bins[Math.min(23, Math.floor(h * 24))], w = s * (0.3 + 0.7 * l), angle = h * 2 * Math.PI;
+    bin.w += w; bin.n++; bin.x += Math.cos(angle) * w; bin.y += Math.sin(angle) * w; bin.s += s * w; bin.l += l * w;
+  }
+  const at = i => bins[(i + 24) % 24];
+  const score = i => at(i).w + (at(i - 1).w + at(i + 1).w) / 2;
+  const cluster = i => {
+    const m = [at(i - 1), at(i), at(i + 1)].reduce((m, b) => { for (const k in m) m[k] += b[k]; return m; }, { w: 0, n: 0, x: 0, y: 0, s: 0, l: 0 });
+    return { h: (Math.atan2(m.y, m.x) / (2 * Math.PI) + 1) % 1, s: m.s / m.w, l: m.l / m.w, w: m.w, n: m.n };
+  };
+  const order = [...bins.keys()].sort((a, b) => score(b) - score(a));
+  const peak = order[0];
+  if (score(peak) < Math.max(sampled * 0.01, 25)) return null;
+  const lead = cluster(peak);
+  const runner = order.find(i => {
+    const gap = Math.min(Math.abs(i - peak), 24 - Math.abs(i - peak)), c = cluster(i);
+    return gap >= 3 && (score(i) >= Math.max(sampled * 0.02, 10) || (c.w > 0 && c.n >= sampled * 0.05 && c.s >= 0.35));
+  });
+  const second = runner === undefined ? null : cluster(runner);
+  const apart = second && Math.min(Math.abs(second.h - lead.h), 1 - Math.abs(second.h - lead.h)) >= 0.05;
+  return { ...lead, second: apart ? second : null };
+}
+
+function rgbToHsl(r, g, b) {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min, s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  const h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h / 6, s, l];
+}
+
+function hslToRgb(h, s, l) {
+  const k = n => (n + h * 12) % 12, a = s * Math.min(l, 1 - l);
+  return [0, 8, 4].map(n => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)));
+}
+
+// The dark stage and text wear a little of the cover's hue, and the field gets five colours: the hue carried from a
+// highlight down to a deep shadow, plus the runner-up. A cover with no colour leaves quiet neutrals.
+let colors = [];
+function tint(pal) {
+  const background = pal ? hslToRgb(pal.h, Math.min(pal.s * 0.5, 0.7), 0.043) : [0.043, 0.043, 0.043];
+  const text = pal ? hslToRgb(pal.h, Math.min(pal.s * 0.12, 0.7), 0.98) : [0.98, 0.98, 0.98];
+  const rgb = text.map(v => Math.round(v * 255)).join(', '), style = document.documentElement.style;
+  style.setProperty('--fg-rgb', rgb);
+  style.setProperty('--fg', `rgb(${rgb})`);
+  for (const [name, alpha] of [['quiet', QUIET], ['past', PAST], ['ahead', AHEAD]]) style.setProperty(`--${name}`, `rgba(${rgb}, ${alpha})`);
+  const floor = 0.13 + 0.043 * 0.8;
+  let five;
+  if (!pal) {
+    five = [0, 0.025, 0.05, 0.015, 0.04].map(lift => [0.06, 0.12, floor + lift]);
+  } else {
+    const accent = clamp(pal.s, 0.6, 0.85);
+    const base = [pal.h, clamp(accent * 0.9 + 0.04, 0.45, 0.75), clamp(0.40 + (0.44 - 0.45) * 0.5, 0.28, 0.52)];
+    const s2 = pal.second;
+    five = [
+      base,
+      [base[0], clamp(base[1] - 0.08, 0.4, 0.75), clamp(base[2] + 0.14, 0.3, 0.62)],
+      s2 ? [s2.h, clamp(s2.s * 0.9, 0.4, 0.72), clamp(0.38 + (s2.l - 0.45) * 0.5, 0.28, 0.5)] : [0.06, 0.12, floor + 0.03],
+      [base[0], clamp(base[1] + 0.04, 0.45, 0.8), clamp(base[2] - 0.13, 0.18, 0.45)],
+      [(base[0] + 0.97) % 1, clamp(base[1] - 0.02, 0.4, 0.78), clamp(base[2] - 0.16, 0.16, 0.4)],
+    ];
+  }
+  // The field keeps 45% of itself under the dark that holds lyrics readable, and lays the runner-up down last.
+  const [base, highlight, second, shadow, deep] = five.map(c => hslToRgb(...c).map(v => v * 0.45));
+  colors = [background.map(v => v * 0.45), base, highlight, shadow, deep, second];
+}
+
+// Sonora's ambient field: five soft pools of colour folded into one another by slow noise, with a vignette and
+// a ceiling on brightness. It is drawn at a quarter of the window and stretched, as nothing in it is sharp.
+const FRAGMENT = `precision highp float;
+uniform vec2 size; uniform float t; uniform vec3 stage, c0, c1, c2, c3, c4;
+vec2 grad(vec2 i) { float a = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453) * 6.2831853; return vec2(cos(a), sin(a)); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p), u = f * f * (3. - 2. * f);
+  return mix(mix(dot(grad(i), f), dot(grad(i + vec2(1., 0.)), f - vec2(1., 0.)), u.x),
+             mix(dot(grad(i + vec2(0., 1.)), f - vec2(0., 1.)), dot(grad(i + vec2(1., 1.)), f - vec2(1., 1.)), u.x), u.y);
+}
+vec2 rotate(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(c * v.x - s * v.y, s * v.x + c * v.y); }
+float pool(vec2 q, float scale, vec2 seed, vec2 drift) { return smoothstep(0.2 - 0.88, 0.2 + 0.88, noise(q * scale + seed + drift)); }
+void main() {
+  vec2 p = (gl_FragCoord.xy - size * 0.5) / sqrt(size.x * size.y) * 3.;
+  vec2 pivot = vec2(0.23 + 0.3 * sin(t * 0.031), -0.17 + 0.25 * cos(t * 0.023));
+  vec2 q = rotate(p - pivot, 1.2 * noise(p * 0.55 + vec2(t * 0.045, 3.1))) + pivot;
+  q += 0.26 * vec2(noise(q * 1.05 + vec2(0., t * 0.06)), noise(q * 1.05 + vec2(5.2, -t * 0.05)));
+  q.x += 0.07 * sin(q.y * 2.2 + t * 0.21);
+  q.y += 0.06 * sin(q.x * 2.9 - t * 0.17);
+  vec3 color = stage;
+  color = mix(color, c0, 0.72 * pool(q, 1.1, vec2(1.3, 0.), vec2(t * 0.05, 0.)));
+  color = mix(color, c1, 0.72 * pool(q, 1.3, vec2(-4.7, 2.2), vec2(0., -t * 0.055)));
+  color = mix(color, c2, 0.72 * pool(q, 1.0, vec2(7.1, -3.4), vec2(-t * 0.045, 0.)));
+  color = mix(color, c3, 0.72 * pool(q, 1.2, vec2(-2.6, -6.3), vec2(0., t * 0.04)));
+  color = mix(color, c4, 0.72 * pool(q, 1.15, vec2(9.4, 5.8), vec2(t * 0.035, -t * 0.03)));
+  color *= 1. - 0.6 * smoothstep(0.15, 1., length((gl_FragCoord.xy / size - 0.5) * 2.) * 0.7071);
+  float level = dot(color, vec3(0.2126, 0.7152, 0.0722));
+  if (level > 0.18) color *= (0.18 + (level - 0.18) * 0.35) / level;
+  color += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.;
+  gl_FragColor = vec4(color, 1.);
+}`;
+
+const gl = field.getContext('webgl', { antialias: false, depth: false, alpha: false });
+const uniforms = {};
+function setUpField() {
+  const program = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER, 'attribute vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }'], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  for (const name of ['size', 't', 'stage', 'c0', 'c1', 'c2', 'c3', 'c4']) uniforms[name] = gl.getUniformLocation(program, name);
+}
+
+// The field drifts only while a song plays, and a new cover's colours wash in over about two seconds.
+let fieldTime = 0, painted = null;
+function drawField(dt) {
+  if (drifting) fieldTime += dt;
+  const wash = 1 - Math.exp(-dt / 0.8);
+  painted = painted ? painted.map((c, i) => c.map((v, k) => v + (colors[i][k] - v) * wash)) : colors;
+  gl.viewport(0, 0, field.width, field.height);
+  gl.uniform2f(uniforms.size, field.width, field.height);
+  gl.uniform1f(uniforms.t, fieldTime);
+  ['stage', 'c0', 'c1', 'c2', 'c3', 'c4'].forEach((name, i) => gl.uniform3fv(uniforms[name], painted[i]));
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, STALL);
+  last = now;
+  if (song) drawSheet(dt);
+  if (gl) drawField(dt);
+  requestAnimationFrame(frame);
+}
+
+if (gl) setUpField();
+tint(null);
+layout();
+addEventListener('resize', layout);
+start();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
