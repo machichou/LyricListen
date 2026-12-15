@@ -115,14 +115,22 @@
   }
   .switch.on { background: var(--fg); }
   .switch.on::after { translate: 16px 0; background: #161616; }
-  .stepper { display: flex; flex: none; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
-  .stepper span { min-width: 4.5ch; text-align: center; }
-  .stepper button, .choice button { height: 26px; border: 0; border-radius: 7px; font: inherit; font-size: 13px; cursor: pointer; }
-  .stepper button { width: 26px; background: none; color: var(--fg); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .2); }
-  .stepper button:hover:not(:disabled) { background: rgba(255, 255, 255, .1); }
-  .stepper button:disabled { opacity: .35; cursor: default; }
+  /* A slider drawn like the seek bar, filled up to --at. */
+  .slider { display: flex; flex: none; align-items: center; gap: 12px; font-variant-numeric: tabular-nums; }
+  .slider span { min-width: 4.5ch; text-align: right; }
+  .slider input { width: 180px; height: 20px; margin: 0; appearance: none; background: none; cursor: pointer; }
+  .slider input::-webkit-slider-runnable-track {
+    height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--fg) var(--at), rgba(250, 250, 250, .2) var(--at));
+  }
+  .slider input::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--fg); }
+  /* While a slider is dragged only it and its percentage stay, so what it changes shows unveiled behind it. */
+  #settings, #panel { transition: background .2s, box-shadow .2s; }
+  #settings.sliding { background: none; }
+  #settings.sliding #panel { background: none; box-shadow: none; backdrop-filter: none; scrollbar-color: transparent transparent; }
+  #settings.sliding #panel * { visibility: hidden; }
+  #settings.sliding #panel .slider.held, #settings.sliding #panel .slider.held * { visibility: visible; }
   .choice { display: flex; flex: none; gap: 2px; padding: 2px; border-radius: 9px; background: rgba(255, 255, 255, .08); }
-  .choice button { padding: 0 10px; background: none; color: var(--quiet); }
+  .choice button { height: 26px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--quiet); font: inherit; font-size: 13px; cursor: pointer; }
   .choice button.on { background: rgba(255, 255, 255, .14); color: var(--fg); }
   .field {
     flex: none; width: min(320px, 46vw); height: 30px; padding: 0 10px; border: 0; border-radius: 7px; outline: none;
@@ -220,25 +228,25 @@ const ICON = {
 // Sonora's fullscreen corner rests after a second with the pointer still, and a drift under 3 px does not wake it.
 const REST = 1000, WAKE_TRAVEL = 3;
 // What this device prefers, kept by its own browser: the parts of Sonora's settings that apply to a lyrics page,
-// with the lyrics and the cover sized a tenth at a time between the same limits.
+// with every slider between Sonora's limits for the lyrics size, a percent at a time.
 // The view is what the pill under the cover last picked; the visualizer starts as Sonora's does, a wave.
 const PREFS = { ambient: true, motion: true, brightness: 1, contrast: 1, visualizer: 'wave', blur: true, scale: 1, cover: 1, autohide: 'auto', view: 'lyrics' };
-const SCALE_MIN = 0.6, SCALE_MAX = 2, SCALE_STEP = 0.1;
+const SCALE_MIN = 0.6, SCALE_MAX = 2, SCALE_STEP = 0.01;
 const SETTINGS = [
   ['背景', [
     { key: 'ambient', kind: 'switch', title: '流動色彩', note: '用封面的顏色鋪滿背景' },
     { key: 'motion', kind: 'switch', title: '色彩飄動', note: '讓背景的顏色緩緩流動，而不是停住', needs: 'ambient' },
-    { key: 'brightness', kind: 'stepper', title: '背景亮度', note: '整片背景一起調亮或調暗' },
-    { key: 'contrast', kind: 'stepper', title: '背景對比', note: '流動的色塊和底色差得更多或更少', needs: 'ambient' },
+    { key: 'brightness', kind: 'slider', title: '背景亮度', note: '整片背景一起調亮或調暗' },
+    { key: 'contrast', kind: 'slider', title: '背景對比', note: '流動的色塊和底色差得更多或更少', needs: 'ambient' },
     { key: 'visualizer', kind: 'choice', title: '頻譜', note: '只看封面時，畫面底部跟著歌曲跳動',
       choices: [['none', '關閉'], ['bars', '長條'], ['wave', '波浪'], ['both', '兩者']] },
   ]],
   ['封面', [
-    { key: 'cover', kind: 'stepper', title: '封面大小', note: '封面、歌名和進度條一起縮放，最大到視窗放得下為止' },
+    { key: 'cover', kind: 'slider', title: '封面大小', note: '封面、歌名和進度條一起縮放，最大到視窗放得下為止' },
   ]],
   ['歌詞', [
     { key: 'blur', kind: 'switch', title: '模糊其他行', note: '正在唱的那一行以外，離得越遠越模糊' },
-    { key: 'scale', kind: 'stepper', title: '歌詞大小' },
+    { key: 'scale', kind: 'slider', title: '歌詞大小' },
   ]],
   ['全螢幕', [
     { key: 'autohide', kind: 'choice', title: '隱藏控制項', note: '滑鼠停住一秒，右下角的按鈕就淡出',
@@ -362,10 +370,15 @@ $('views').onclick = e => {
   const b = e.target.closest('button');
   if (b) setPref('view', b.dataset.value);
 };
+// A slider dragged out past the panel ends its click on the backdrop, which closes the settings only when pressed itself.
+let pressed = null;
+$('settings').onpointerdown = e => (pressed = e.target);
 $('settings').onclick = e => {
-  if (e.target === $('settings') || e.target.closest('#close')) return toggleSettings(false);
+  if ((e.target === $('settings') && pressed === e.target) || e.target.closest('#close')) return toggleSettings(false);
   const b = e.target.closest('[data-key]');
-  if (b) setPref(b.dataset.key, b.dataset.value);
+  if (!b) return;
+  setPref(b.dataset.key, b.dataset.value);
+  drawSettings();
 };
 // A press anywhere else puts the microphone list away, and Esc puts away either.
 document.addEventListener('mousedown', e => { if (!$('menu').hidden && !e.target.closest('#menu, #mic')) closeMenu(); });
@@ -425,23 +438,42 @@ function drawSettings() {
     if (kind === 'choice') {
       return `<div class="choice">${choices.map(([v, label]) => `<button class="${v === value ? 'on' : ''}" data-key="${key}" data-value="${v}">${label}</button>`).join('')}</div>`;
     }
-    const step = (sign, mark, name) => {
-      const next = Math.round((value + sign * SCALE_STEP) * 10) / 10;
-      return `<button data-key="${key}" data-value="${next}" aria-label="${name}"${next < SCALE_MIN || next > SCALE_MAX ? ' disabled' : ''}>${mark}</button>`;
-    };
-    return `<div class="stepper">${step(-1, '−', '縮小')}<span>${Math.round(value * 100)}%</span>${step(1, '+', '放大')}</div>`;
+    return `<div class="slider"><input type="range" name="${key}" aria-label="${title}" min="${SCALE_MIN * 100}" max="${SCALE_MAX * 100}"`
+      + ` step="${SCALE_STEP * 100}" value="${Math.round(value * 100)}" style="--at: ${along(value)}"><span>${Math.round(value * 100)}%</span></div>`;
   };
   $('prefs').innerHTML = SETTINGS.map(([group, rows]) => `<h3>${group}</h3>` + rows.map(s => `<div class="setting${s.needs && !prefs[s.needs] ? ' off' : ''}">`
       + `<div>${s.title}${s.note ? `<small>${s.note}</small>` : ''}</div>${control(s)}</div>`).join('')).join('');
 }
 
+// How far along its track a slider's value sits, for the filled part of the track.
+const along = value => `${(value - SCALE_MIN) / (SCALE_MAX - SCALE_MIN) * 100}%`;
+
 // A setting takes effect at once and is kept for this device's next visit.
 function setPref(key, text) {
   prefs[key] = typeof PREFS[key] === 'boolean' ? text === 'true' : typeof PREFS[key] === 'number' ? Number(text) : text;
   localStorage.prefs = JSON.stringify(prefs);
-  drawSettings();
   layout();
   stir();
+}
+
+// A slider moves its setting as it goes. Drawn anew, the settings would drop the slider being dragged, so only its own
+// fill and percentage follow it.
+$('prefs').addEventListener('input', ({ target }) => {
+  setPref(target.name, target.value / 100);
+  target.style.setProperty('--at', along(prefs[target.name]));
+  target.nextElementSibling.textContent = `${target.value}%`;
+});
+$('prefs').addEventListener('pointerdown', e => {
+  const slider = e.target.closest('.slider');
+  if (!slider) return;
+  slider.classList.add('held');
+  $('settings').classList.add('sliding');
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  addEventListener(type, () => {
+    $('settings').classList.remove('sliding');
+    document.querySelectorAll('.slider.held').forEach(slider => slider.classList.remove('held'));
+  });
 }
 
 const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
