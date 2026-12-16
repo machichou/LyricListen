@@ -35,6 +35,12 @@
   /* Sonora shadows the title and artist only enough to hold them where something bright passes behind. */
   #meta { width: var(--cover); text-align: center; text-shadow: 0 0 2px rgba(0, 0, 0, .45), 0 0 8px rgba(0, 0, 0, .45); }
   #title, #artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* A title too long for its line slides along it, or breaks onto more lines: an ellipsis would hide its sliding part. */
+  #title { text-overflow: clip; }
+  #title > span { display: inline-block; }
+  /* Sliding, the title is followed by a copy of itself, so it runs round as a loop. */
+  #title > span[data-copy]::after { content: attr(data-copy); margin-left: 3em; }
+  #title.wrap { white-space: normal; overflow-wrap: anywhere; }
   /* --side is how far the cover size setting has grown or shrunk the cover; the text under it keeps in proportion. */
   #title { font-size: calc(24px * var(--side)); font-weight: 600; }
   #artist { margin-top: .25rem; font-size: calc(15px * var(--side)); color: var(--quiet); }
@@ -171,7 +177,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE. -->
 <div id="veil"></div>
 <div id="side" class="hidden">
   <img id="cover" alt="">
-  <div id="meta"><div id="title"></div><div id="artist"></div></div>
+  <div id="meta"><div id="title"><span></span></div><div id="artist"></div></div>
   <div id="views"><button class="tool" data-value="cover" title="封面"></button><button class="tool" data-value="lyrics" title="歌詞"></button></div>
   <div id="seek"><span id="elapsed">0:00</span><div id="bar"><div id="fill"></div><div id="knob"></div></div><span id="length">0:00</span></div>
 </div>
@@ -229,10 +235,13 @@ const ICON = {
 };
 // Sonora's fullscreen corner rests after a second with the pointer still, and a drift under 3 px does not wake it.
 const REST = 1000, WAKE_TRAVEL = 3;
+// As YouTube Music shows a title too long for its line: it runs round and round as a loop, and waits each time it is
+// back at its start. Pixels a second, and the wait in ms.
+const TITLE_PACE = 30, TITLE_WAIT = 2000;
 // What this device prefers, kept by its own browser: the parts of Sonora's settings that apply to a lyrics page,
 // with every slider between Sonora's limits for the lyrics size, a percent at a time.
 // The view is what the pill under the cover last picked; the visualizer starts as Sonora's does, a wave.
-const PREFS = { ambient: true, motion: true, brightness: 1, contrast: 1, visualizer: 'wave', blur: true, scale: 1, cover: 1, autohide: 'auto', view: 'lyrics' };
+const PREFS = { ambient: true, motion: true, brightness: 1, contrast: 1, visualizer: 'wave', blur: true, scale: 1, cover: 1, longTitle: 'scroll', autohide: 'auto', view: 'lyrics' };
 const SCALE_MIN = 0.6, SCALE_MAX = 2, SCALE_STEP = 0.01;
 const SETTINGS = [
   ['背景', [
@@ -245,6 +254,8 @@ const SETTINGS = [
   ]],
   ['封面', [
     { key: 'cover', kind: 'slider', title: '封面大小', note: '封面、歌名和進度條一起縮放，最大到視窗放得下為止' },
+    { key: 'longTitle', kind: 'choice', title: '歌名太長時', note: '捲動：一圈一圈捲動，每次轉回開頭停一下；分行：整個歌名分成幾行',
+      choices: [['scroll', '捲動'], ['wrap', '分行']] },
   ]],
   ['歌詞', [
     { key: 'blur', kind: 'switch', title: '模糊其他行', note: '正在唱的那一行以外，離得越遠越模糊' },
@@ -559,7 +570,7 @@ function load(next) {
   sheet.replaceChildren();
   rows = [];
   if (!next) return tint(null);
-  $('title').textContent = next.title;
+  $('title').firstElementChild.textContent = next.title;
   $('artist').textContent = next.artist;
   $('length').textContent = clockText(next.duration);
   const cover = $('cover');
@@ -593,6 +604,24 @@ function addRow(html) {
 // Whether the cover shows alone: picked under it, or for a song with no synced lyrics to show beside it.
 const solo = () => !!song && (!song.lines.length || prefs.view === 'cover');
 
+let titleRun = null;
+function fitTitle() {
+  const line = $('title'), text = line.firstElementChild;
+  if (titleRun) titleRun.cancel();
+  line.classList.toggle('wrap', prefs.longTitle === 'wrap');
+  delete text.dataset.copy;
+  const once = text.offsetWidth;
+  if (prefs.longTitle !== 'scroll' || once <= line.clientWidth) return;
+  text.dataset.copy = text.textContent;
+  // Moved on by the title and the gap after it, the copy stands just where the title began.
+  const lap = text.offsetWidth - once, whole = lap / TITLE_PACE * 1000 + TITLE_WAIT;
+  titleRun = text.animate([
+    { transform: 'translateX(0)', offset: 0 },
+    { transform: 'translateX(0)', offset: TITLE_WAIT / whole },
+    { transform: `translateX(${-lap}px)`, offset: 1 },
+  ], { duration: whole, iterations: Infinity });
+}
+
 function layout() {
   verse = VERSE * clamp(Math.min(innerWidth / FRAME_W, innerHeight / FRAME_H), 1, 2) * prefs.scale;
   document.body.classList.toggle('solo', solo());
@@ -604,6 +633,7 @@ function layout() {
   const cover = clamp(natural * prefs.cover, 96, Math.max(room, 96));
   document.documentElement.style.setProperty('--cover', `${cover}px`);
   document.documentElement.style.setProperty('--side', cover / natural);
+  fitTitle();
   // The spectrum reaches up to an inset short of the artist line, so its glow never touches the text, and at least
   // 160 px. Its canvas is drawn at the screen's own pixels.
   const box = Math.max(innerHeight - $('meta').getBoundingClientRect().bottom - SPECTRUM_INSET, SPECTRUM_MIN);
