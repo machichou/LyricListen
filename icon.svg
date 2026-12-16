@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Lines of lyrics as frosted white glass. The glass blurs and lightens the colours behind it, so the tile carries
+       some, as the page's ambient field does. -->
+  <defs>
+    <clipPath id="tile"><rect width="256" height="256" rx="56"/></clipPath>
+    <g id="pills">
+      <rect x="38.96" y="39.49" width="127.2" height="33.92" rx="11.66"/>
+      <rect x="38.96" y="87.19" width="178.08" height="33.92" rx="11.66"/>
+      <rect x="38.96" y="134.89" width="159" height="33.92" rx="11.66"/>
+      <rect x="38.96" y="182.59" width="118.72" height="33.92" rx="11.66"/>
+    </g>
+    <mask id="lines"><use href="#pills" fill="#fff"/></mask>
+    <filter id="ambient" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="24"/></filter>
+    <filter id="frost" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="9"/></filter>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".8"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".55"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="256" height="256" fill="#14121c"/>
+    <g id="field" filter="url(#ambient)">
+      <circle cx="70" cy="70" r="70" fill="#e0457b"/>
+      <circle cx="210" cy="110" r="64" fill="#f0a23c"/>
+      <circle cx="90" cy="210" r="72" fill="#4a6cf0"/>
+    </g>
+    <use href="#field" filter="url(#frost)" mask="url(#lines)"/>
+    <use href="#pills" fill="url(#sheen)" stroke="#fff" stroke-opacity=".7" stroke-width="2"/>
+  </g>
+</svg>

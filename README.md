@@ -37,7 +37,7 @@ python listen.py
 
 ```
 pip install pyinstaller
-pyinstaller --noconfirm --name LyricListen --specpath build --add-data "../page.html;." --add-binary "../ffmpeg.exe;." listen.py
+pyinstaller --noconfirm --name LyricListen --specpath build --add-data "../page.html;." --add-data "../icon.svg;." --icon ../icon.ico --add-binary "../ffmpeg.exe;." listen.py
 ```
 
 ## English
@@ -75,7 +75,7 @@ To pack it as an exe, with `ffmpeg.exe` in the project folder:
 
 ```
 pip install pyinstaller
-pyinstaller --noconfirm --name LyricListen --specpath build --add-data "../page.html;." --add-binary "../ffmpeg.exe;." listen.py
+pyinstaller --noconfirm --name LyricListen --specpath build --add-data "../page.html;." --add-data "../icon.svg;." --icon ../icon.ico --add-binary "../ffmpeg.exe;." listen.py
 ```
 
 ## License

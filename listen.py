@@ -68,6 +68,7 @@ IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 
 HERE = pathlib.Path(__file__).parent
 PAGE = HERE / "page.html"
+ICON = HERE / "icon.svg"
 CERT, KEY = fp.DATA / "cert" / "cert.pem", fp.DATA / "cert" / "key.pem"
 HITS = fp.DATA / "hits.csv"
 CERT_YEARS = 10
@@ -379,6 +380,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if url.path == "/":
             self._send(PAGE.read_bytes(), "text/html; charset=utf-8")
+        elif url.path == "/icon.svg":
+            self._send(ICON.read_bytes(), "image/svg+xml")
         elif url.path == "/state":
             self._json(app.state(query["source"]))
         elif url.path == "/sources":
