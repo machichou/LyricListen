@@ -275,17 +275,24 @@ const TAP = `registerProcessor('tap', class extends AudioWorkletProcessor {
 let source = localStorage.source, own = null, lendError = '';
 // While locked, the page keeps its song whatever listen.py hears, and its clock runs on by itself; it still takes
 // the place listen.py gives that same song, so a skip within it is followed. Once the song is over, the next song
-// listen.py finds is taken, and held in its turn: only the button lets go.
+// listen.py finds is taken, and held in its turn: only the button, or picking another source, lets go. A song
+// listen.py was already following before that end does not count: it is most likely the lookalike the lock was
+// for. A song of unknown length is never over.
 let locked = false;
+// Seconds before the locked song's end that a next song may seem to start: the page's clock for the locked song
+// runs on by itself, and listen.py's place for the next song is a guess at first.
+const HANDOVER = 2;
 
 async function poll() {
   try {
     const state = await (await fetch(`/state?source=${encodeURIComponent(source)}`)).json();
     const now = performance.now() / 1000;
-    const free = !locked || !song || position() >= song.duration;
+    const place = state.song && (source === OWN ? now - state.start : state.position);
     const same = (state.song ? state.song.id : null) === (song ? song.id : null);
-    if (state.song && (same || free)) [clock, clockAt] = [source === OWN ? now - state.start : state.position, now];
-    if (!same && free) load(state.song);
+    const ended = song && clockAt + song.duration - clock;  // the page time at which the song is over
+    const take = !same && (!locked || !song || (state.song && song.duration > 0 && now - place >= ended - HANDOVER));
+    if (state.song && (same || take)) [clock, clockAt] = [place, now];
+    if (take) load(state.song);
     const waiting = lendError || (own && own.context.state !== 'running' ? '點一下畫面，開始用這台裝置的麥克風' : state.status);
     $('status').textContent = song ? '' : waiting;
   } catch (e) {
@@ -327,6 +334,7 @@ async function choose(id, mic, label) {
   }
   source = localStorage.source = id;
   lendError = '';
+  lock(false);
   if (song) load(null);
   named(label);
   if (id === OWN) {
