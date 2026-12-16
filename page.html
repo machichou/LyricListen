@@ -147,7 +147,7 @@
   .action:hover:not(:disabled) { background: rgba(255, 255, 255, .18); }
   .action:disabled { opacity: .4; cursor: default; }
 </style>
-<!-- The gear, sound, disc and singer icons are Lucide's (lucide.dev), under this licence:
+<!-- The gear, sound, disc, singer and lock icons are Lucide's (lucide.dev), under this licence:
 
 ISC License
 
@@ -178,7 +178,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE. -->
 <div id="sheet" class="hidden"></div>
 <div id="status"></div>
 <div id="corner">
-  <div id="tools"><button id="gear" class="tool" title="設定"></button><button id="mic" class="tool" title="聆聽來源"></button></div>
+  <div id="tools"><button id="gear" class="tool" title="設定"></button><button id="mic" class="tool" title="聆聽來源"></button><button id="lock" class="tool" hidden></button></div>
   <button id="full" class="tool" title="全螢幕"></button>
 </div>
 <div id="menu" hidden></div>
@@ -214,7 +214,7 @@ const SPECTRUM_SETTLE = 0.04, RISE = [158, 25.1], SINK = [439, 41.9], VEIL_LEAD 
 const SPECTRUM_OPACITY = 0.32, BAR_GAP = 3, BEDDED = 0.55, RIDE = 0.4;
 const CHANNELS = [0.62, 1], STROKE = 2, LINE_BLUR = 0.7, FILL = 0.22, FILL_BASE = 0.05, GLOW = 10, GLOW_STROKE = 2.4, GLOW_OPACITY = 0.9;
 const NOTE = '<svg viewBox="0 0 24 24"><circle cx="8" cy="17" r="3.5"/><path d="M11.5 17V3.5l6 3"/></svg>';
-// The gear, the sound, the disc and the singer are Lucide's (licence in the head); the rest are plain strokes drawn
+// The gear, the sound, the disc, the singer and the locks are Lucide's (licence in the head); the rest are plain strokes drawn
 // here. The source is a sound rather than a microphone, which Sonora's lyrics tab under the cover already is.
 const ICON = {
   gear: '<svg viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>',
@@ -224,6 +224,8 @@ const ICON = {
   enter: '<svg viewBox="0 0 24 24"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/></svg>',
   leave: '<svg viewBox="0 0 24 24"><path d="M8 3v5H3M21 8h-5V3M16 21v-5h5M3 16h5v5"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  locked: '<svg viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+  unlocked: '<svg viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>',
 };
 // Sonora's fullscreen corner rests after a second with the pointer still, and a drift under 3 px does not wake it.
 const REST = 1000, WAKE_TRAVEL = 3;
@@ -271,15 +273,21 @@ const TAP = `registerProcessor('tap', class extends AudioWorkletProcessor {
   process(inputs) { if (inputs[0][0]) this.port.postMessage(inputs[0][0].slice()); return true; }
 });`;
 let source = localStorage.source, own = null, lendError = '';
+// While locked, the page keeps its song whatever listen.py hears, and its clock runs on by itself; it still takes
+// the place listen.py gives that same song, so a skip within it is followed. Once the song is over, the next song
+// listen.py finds is taken, and held in its turn: only the button lets go.
+let locked = false;
 
 async function poll() {
   try {
     const state = await (await fetch(`/state?source=${encodeURIComponent(source)}`)).json();
     const now = performance.now() / 1000;
-    if (state.song) [clock, clockAt] = [source === OWN ? now - state.start : state.position, now];
-    if ((state.song ? state.song.id : null) !== (song ? song.id : null)) load(state.song);
+    const free = !locked || !song || position() >= song.duration;
+    const same = (state.song ? state.song.id : null) === (song ? song.id : null);
+    if (state.song && (same || free)) [clock, clockAt] = [source === OWN ? now - state.start : state.position, now];
+    if (!same && free) load(state.song);
     const waiting = lendError || (own && own.context.state !== 'running' ? '點一下畫面，開始用這台裝置的麥克風' : state.status);
-    $('status').textContent = state.song ? '' : waiting;
+    $('status').textContent = song ? '' : waiting;
   } catch (e) {
     if (song) load(null);
     $('status').textContent = `連不到 listen.py：${e.message}`;
@@ -525,9 +533,18 @@ async function start() {
   poll();
 }
 
+function lock(on) {
+  locked = on;
+  $('lock').innerHTML = on ? ICON.locked : ICON.unlocked;
+  $('lock').title = on ? '解除鎖定' : '鎖定這首歌';
+  $('lock').classList.toggle('on', on);
+}
+$('lock').onclick = () => lock(!locked);
+
 function load(next) {
   song = next;
   drifting = !!next;
+  $('lock').hidden = !next;
   document.title = next ? [next.title, next.artist].filter(Boolean).join(' - ') : 'Lyric Listen';
   $('side').classList.toggle('hidden', !next);
   sheet.classList.toggle('hidden', !next);
@@ -919,6 +936,7 @@ $('gear').innerHTML = ICON.gear;
 $('mic').innerHTML = ICON.mic;
 $('full').innerHTML = ICON.enter;
 $('close').innerHTML = ICON.close;
+lock(false);
 for (const b of $('views').children) b.innerHTML = ICON[b.dataset.value];
 tint(null);
 layout();
