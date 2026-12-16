@@ -179,6 +179,8 @@ def match(song, diff):
     """The TOP best placements among hits() as (song index, frame in that song where the recording starts, votes),
     most votes first. A song shows up again at another place it matches, such as a repeated chorus, so a match can
     be weighed against its rivals. The frame is fractional: the average over the placement's votes."""
+    if not len(song):  # silence, or a muted microphone, gives no hashes and so no hits
+        return []
     key = song << 20 | (np.rint(diff).astype(np.int64) + (1 << 19))
     s = np.sort(key)  # runs of a sorted copy, rather than np.unique's inverse, which costs a third more on a million hits
     starts = np.concatenate([[0], np.flatnonzero(np.diff(s)) + 1])
