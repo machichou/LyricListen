@@ -3,7 +3,8 @@
 The page is served over HTTPS on port 8765 to this machine and to others on the home network, and opened in a tab of
 the default browser. Each page picks the microphone it follows: one on this machine, or the one of the device it is
 open on, which then sends its sound here. Each song it locks onto is added to hits.csv with how far into the song it
-was. Ctrl+C stops it.
+was, and so is each song it loses, with how far into the song reached the last window that still matched it: the
+song was last heard within WINDOW seconds before that. Ctrl+C stops it.
 
     python listen.py
 
@@ -111,24 +112,27 @@ class Source:
         tracker, before = self.tracker, self.tracker.song
         tracker.update(end, *fp.hits(db_h, db_v, *fp.query(buf)))
         if tracker.song != before:
+            if tracker.song is None:  # letting go leaves start and confirmed as they were
+                record(self.label, "跟丟", self.playing[1], tracker.confirmed - tracker.start)
             copies = [(i, song_info(paths[i])) for i in tracker.copies] if tracker.song is not None else []
             self.playing = (*next((c for c in copies if c[1]["lines"]), copies[0]), tracker.start) if copies else None
             if self.playing:
-                record(self.label, self.playing[1], end - tracker.start)
+                record(self.label, "鎖定", self.playing[1], end - tracker.start)
         elif tracker.song is not None:
             self.playing = (*self.playing[:2], tracker.start)
 
 
-def record(label, info, second):
-    """Add a lock to HITS, so how soon songs are recognised in real use can be looked at afterwards."""
+def record(label, event, info, second):
+    """Add a lock or a loss to HITS, so how soon songs are recognised in real use, and how often and where they are
+    lost while still playing, can be looked at afterwards."""
     now = time.strftime("%Y-%m-%d %H:%M:%S")
-    print(f"{now}  {label}：{info['artist']} – {info['title']}，在第 {second:.1f} 秒鎖定")
+    print(f"{now}  {label}：{event} {info['artist']} – {info['title']}，在第 {second:.1f} 秒")
     try:
         with open(HITS, "a", newline="", encoding="utf-8-sig") as f:  # the BOM lets Excel read it as UTF-8
             writer = csv.writer(f)
             if f.tell() == 0:
-                writer.writerow(["時間", "麥克風", "藝人", "歌名", "鎖定時在歌曲第幾秒"])
-            writer.writerow([now, label, info["artist"], info["title"], f"{second:.1f}"])
+                writer.writerow(["時間", "麥克風", "事件", "藝人", "歌名", "在歌曲第幾秒"])
+            writer.writerow([now, label, event, info["artist"], info["title"], f"{second:.1f}"])
     except OSError as e:  # Excel holds a file it has open, which must not stop the listening
         print(f"沒寫進 {HITS.name}：{e}")
 
