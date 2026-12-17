@@ -8,7 +8,7 @@
 
 ### 使用方式
 
-1. 從 [Releases](../../releases) 下載 `LyricListen.zip`，解壓到任何地方，雙擊 `LyricListen.exe`。
+1. 從 [Releases](../../releases) 下載 `LyricListen.zip`，解壓到任何地方，雙擊 `LyricListen.exe`。程式沒有視窗，會待在右下角的小圖示列：在小圖示上按右鍵，可以開啟歌詞頁、複製給其他裝置用的網址，或結束程式。
    - 程式沒有數位簽章，第一次執行時 Windows SmartScreen 會跳出警告，按「其他資訊」→「仍要執行」。
 2. 瀏覽器會打開 `https://127.0.0.1:8765/`。憑證是程式自己產生的，瀏覽器會警告一次，選「繼續前往」。
 3. 點右下角的齒輪，在「音樂資料夾」填入你的音樂資料夾，按「更新」。程式會替每首歌建立指紋，第一次大約每千首需要 10 分鐘。
@@ -18,7 +18,7 @@
 
 ### 用其他裝置聽
 
-同一個網路裡的手機、平板或筆電，可以打開主控台視窗顯示的 `https://<這台電腦的 IP>:8765/`，再從聲波圖示選「這台裝置」的麥克風。第一次有裝置連進來時，Windows 防火牆會詢問是否允許，請允許「私人網路」。
+同一個網路裡的手機、平板或筆電，可以打開小圖示選單裡的 `https://<這台電腦的 IP>:8765/`，再從聲波圖示選「這台裝置」的麥克風。第一次有裝置連進來時，Windows 防火牆會詢問是否允許，請允許「私人網路」。
 
 ### 資料存放位置
 
@@ -29,7 +29,7 @@
 需要 Python 3.12、[ffmpeg](https://ffmpeg.org/)（在 PATH 裡），以及：
 
 ```
-pip install numpy mutagen cryptography
+pip install numpy mutagen cryptography pystray pillow
 python listen.py
 ```
 
@@ -37,7 +37,7 @@ python listen.py
 
 ```
 pip install pyinstaller
-pyinstaller --noconfirm --name LyricListen --specpath build --add-data "../page.html;." --add-data "../icon.svg;." --icon ../icon.ico --add-binary "../ffmpeg.exe;." listen.py
+pyinstaller --noconfirm --name LyricListen --specpath build --add-data "../page.html;." --add-data "../icon.svg;." --add-data "../icon.ico;." --icon ../icon.ico --noconsole --add-binary "../ffmpeg.exe;." listen.py
 ```
 
 ## English
@@ -46,7 +46,7 @@ LyricListen listens through a microphone to whatever is playing (a phone, a CD, 
 
 ### Getting started
 
-1. Download `LyricListen.zip` from [Releases](../../releases), unpack it anywhere, and double-click `LyricListen.exe`.
+1. Download `LyricListen.zip` from [Releases](../../releases), unpack it anywhere, and double-click `LyricListen.exe`. It has no window: it sits in the notification area, where right-clicking its icon opens the lyrics page, copies the address for other devices, or quits.
    - The program is not digitally signed, so Windows SmartScreen warns the first time: choose "More info" → "Run anyway".
 2. Your browser opens `https://127.0.0.1:8765/`. The certificate is made by the program itself, so the browser warns once: choose to proceed.
 3. Click the gear in the bottom right, enter your music folder under "音樂資料夾" (music folder), and press "更新" (update). Every song is fingerprinted; the first time takes about 10 minutes per thousand songs.
@@ -56,7 +56,7 @@ Lyrics show only for songs whose files embed synced lyrics (`LYRICS` in FLAC, `U
 
 ### Listening on other devices
 
-A phone, tablet or laptop on the same network can open the `https://<this computer's IP>:8765/` address shown in the console window and pick "這台裝置" (this device) under the sound-wave icon. The first time a device connects, Windows Firewall asks whether to allow it: allow private networks.
+A phone, tablet or laptop on the same network can open the `https://<this computer's IP>:8765/` address in the notification-area icon's menu and pick "這台裝置" (this device) under the sound-wave icon. The first time a device connects, Windows Firewall asks whether to allow it: allow private networks.
 
 ### Where data is kept
 
@@ -67,7 +67,7 @@ The fingerprint database, the certificate and the recognition log (`hits.csv`) a
 Needs Python 3.12, [ffmpeg](https://ffmpeg.org/) on the PATH, and:
 
 ```
-pip install numpy mutagen cryptography
+pip install numpy mutagen cryptography pystray pillow
 python listen.py
 ```
 
@@ -75,7 +75,7 @@ To pack it as an exe, with `ffmpeg.exe` in the project folder:
 
 ```
 pip install pyinstaller
-pyinstaller --noconfirm --name LyricListen --specpath build --add-data "../page.html;." --add-data "../icon.svg;." --icon ../icon.ico --add-binary "../ffmpeg.exe;." listen.py
+pyinstaller --noconfirm --name LyricListen --specpath build --add-data "../page.html;." --add-data "../icon.svg;." --add-data "../icon.ico;." --icon ../icon.ico --noconsole --add-binary "../ffmpeg.exe;." listen.py
 ```
 
 ## License

@@ -42,6 +42,7 @@ HASHES, SONGS, FOLDER = DB_DIR / "hashes.bin", DB_DIR / "songs.txt", DB_DIR / "f
 def decode(path, rate=SR, channels=1):
     """Any file ffmpeg can read, as samples at `rate`, the channels of each instant side by side."""
     out = subprocess.run([FFMPEG, "-v", "error", "-i", str(path), "-ac", str(channels), "-ar", str(rate), "-f", "s16le", "-"],
+                         creationflags=subprocess.CREATE_NO_WINDOW,
                          capture_output=True, check=True).stdout
     return np.frombuffer(out, "<i2").astype(np.float32)
 

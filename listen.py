@@ -4,7 +4,8 @@ The page is served over HTTPS on port 8765 to this machine and to others on the 
 the default browser. Each page picks the microphone it follows: one on this machine, or the one of the device it is
 open on, which then sends its sound here. Each song it locks onto is added to hits.csv with how far into the song it
 was, and so is each song it loses, with how far into the song reached the last window that still matched it: the
-song was last heard within WINDOW seconds before that. Ctrl+C stops it.
+song was last heard within WINDOW seconds before that. It has no window: it lives in the notification area, whose
+menu opens the page, copies the address for other devices, and stops it.
 
     python listen.py
 
@@ -13,6 +14,7 @@ so each device warns about it once.
 """
 import base64
 import collections
+import ctypes
 import csv
 import datetime
 import functools
@@ -32,10 +34,12 @@ import webbrowser
 
 import mutagen
 import numpy as np
+import pystray
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
+from PIL import Image
 from mutagen.flac import FLAC
 from mutagen.mp3 import MP3
 
@@ -70,6 +74,7 @@ IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 HERE = pathlib.Path(__file__).parent
 PAGE = HERE / "page.html"
 ICON = HERE / "icon.svg"
+TRAY_ICON = HERE / "icon.ico"
 CERT, KEY = fp.DATA / "cert" / "cert.pem", fp.DATA / "cert" / "key.pem"
 HITS = fp.DATA / "hits.csv"
 CERT_YEARS = 10
@@ -80,6 +85,7 @@ PORT = 8765                  # fixed, so a bookmarked or left-open tab finds lis
 def microphones():
     """Names of the microphones on this machine, as ffmpeg's DirectShow input knows them."""
     listing = subprocess.run([fp.FFMPEG, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
+                             creationflags=subprocess.CREATE_NO_WINDOW,
                              capture_output=True, encoding="utf-8", errors="replace").stderr
     return re.findall(r'"([^"]+)" \(audio\)', listing)
 
@@ -140,7 +146,8 @@ def record(label, event, info, second):
 def capture(source, name):
     """Feed `source` from the microphone `name` on this machine until ffmpeg stops, and say why it stopped."""
     proc = subprocess.Popen([fp.FFMPEG, "-v", "error", "-f", "dshow", "-audio_buffer_size", "50", "-i", f"audio={name}",
-                             "-ac", "1", "-ar", str(fp.SR), "-f", "s16le", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                             "-ac", "1", "-ar", str(fp.SR), "-f", "s16le", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
     while chunk := proc.stdout.read(800):  # 50 ms
         source.hear(np.frombuffer(chunk, "<i2").astype(np.float32), time.monotonic())
     source.error = f"麥克風中斷：{proc.stderr.read().decode(errors='replace').strip()}"
@@ -474,7 +481,9 @@ def main():
     try:
         server = Server((HOST, PORT), Handler)
     except OSError as e:
-        sys.exit(f"{PORT} 埠已被占用，可能已經有一個 listen.py 在執行：{e}")
+        # Without a console, a box is the only place this can be said.
+        ctypes.windll.user32.MessageBoxW(None, f"{PORT} 埠已被占用，可能已經有一個 LyricListen 在執行：{e}", "LyricListen", 0x10)
+        sys.exit(1)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.connect(("192.0.2.1", 9))  # connecting UDP only picks the route out, so the address is the home network's; nothing is sent
         lan = probe.getsockname()[0]
@@ -483,12 +492,18 @@ def main():
     server.tls.load_cert_chain(CERT, KEY)
     server.app = app
     threading.Thread(target=app.run, daemon=True).start()
-    print(f"歌詞在 https://127.0.0.1:{PORT}/，同一個網路的其他裝置用 https://{lan}:{PORT}/，按 Ctrl+C 停止")
-    webbrowser.open(f"https://127.0.0.1:{PORT}/")
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:  # Ctrl+C is how listening stops; ffmpeg follows once its output pipe breaks
-        pass
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    page, shared = f"https://127.0.0.1:{PORT}/", f"https://{lan}:{PORT}/"
+    print(f"歌詞在 {page}，同一個網路的其他裝置用 {shared}，從右下角的小圖示結束")
+    webbrowser.open(page)
+    # Once the menu stops the icon, main returns and the daemon threads end with it; ffmpeg follows once its output
+    # pipe breaks.
+    pystray.Icon("LyricListen", Image.open(TRAY_ICON), "LyricListen", pystray.Menu(
+        pystray.MenuItem("開啟歌詞頁", lambda: webbrowser.open(page), default=True),
+        pystray.MenuItem(f"複製其他裝置用的網址：{shared}",
+                         lambda: subprocess.run("clip", input=shared.encode(), creationflags=subprocess.CREATE_NO_WINDOW)),
+        pystray.MenuItem("結束", lambda icon: icon.stop()),
+    )).run()
 
 
 if __name__ == "__main__":
