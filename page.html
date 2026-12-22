@@ -288,12 +288,12 @@ let source = localStorage.source, own = null, lendError = '';
 // While locked, the page keeps its song whatever listen.py hears, and its clock runs on by itself; it still takes
 // the place listen.py gives that same song, so a skip within it is followed. Once the song is over, the next song
 // listen.py finds is taken, and held in its turn: only the button, or picking another source, lets go. A song
-// listen.py was already following before that end does not count: it is most likely the lookalike the lock was
-// for. A song of unknown length is never over.
+// passed over before that end is most likely the lookalike the lock was for, so it is still refused, unless it began
+// about when the locked song was last heard: then it is the next one, faded in or skipped to. A song of unknown
+// length is never over.
 let locked = false;
-// Seconds before the locked song's end that a next song may seem to start: the page's clock for the locked song
-// runs on by itself, and listen.py's place for the next song is a guess at first.
-const HANDOVER = 2;
+const passed = new Set();  // ids of the songs passed over for the one on show
+const CROSSFADE = 12;  // seconds two songs overlap at most, as far as players let a crossfade be set
 
 async function poll() {
   try {
@@ -301,8 +301,11 @@ async function poll() {
     const now = performance.now() / 1000;
     const place = state.song && (source === OWN ? now - state.start : state.position);
     const same = (state.song ? state.song.id : null) === (song ? song.id : null);
-    const ended = song && clockAt + song.duration - clock;  // the page time at which the song is over
-    const take = !same && (!locked || !song || (state.song && song.duration > 0 && now - place >= ended - HANDOVER));
+    const held = locked && song && !(song.duration > 0 && position() >= song.duration);
+    if (held && !same && state.song) passed.add(state.song.id);
+    // clockAt is when listen.py last reported the song on show.
+    const lookalike = locked && song && state.song && passed.has(state.song.id) && now - place < clockAt - CROSSFADE;
+    const take = !same && !held && !lookalike;
     if (state.song && (same || take)) [clock, clockAt] = [place, now];
     if (take) load(state.song);
     const waiting = lendError || (own && own.context.state !== 'running' ? '點一下畫面，開始用這台裝置的麥克風' : state.status);
@@ -563,6 +566,7 @@ $('lock').onclick = () => lock(!locked);
 
 function load(next) {
   song = next;
+  passed.clear();
   drifting = !!next;
   $('lock').hidden = !next;
   document.title = next ? [next.title, next.artist].filter(Boolean).join(' - ') : 'Lyric Listen';
