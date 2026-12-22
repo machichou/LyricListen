@@ -452,6 +452,7 @@ async function refreshLibrary() {
   $('libraryInfo').textContent = lib.updating ? PHASE[lib.updating.phase](lib.updating)
     : lib.error ? `沒有更新：${lib.error}`
     : lib.songs ? `${lib.songs.toLocaleString()} 首，${new Date(lib.built * 1000).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })} 更新`
+      + (lib.skipped ? `；${lib.skipped.toLocaleString()} 個檔案不能用，原因在${lib.log}` : '')
     : '還沒有資料庫';
 }
 $('folder').oninput = () => ($('folder').dataset.edited = '1');

@@ -78,6 +78,7 @@ ICON = HERE / "icon.svg"
 TRAY_ICON = HERE / "icon.ico"
 CERT, KEY = fp.DATA / "cert" / "cert.pem", fp.DATA / "cert" / "key.pem"
 HITS = fp.DATA / "hits.csv"
+LOG = fp.DATA / "log.txt"     # what the exe, having no console, would have printed since it was last started
 CERT_YEARS = 10
 HOST = "0.0.0.0"             # every interface; requests from outside private networks are refused
 PORT = 8765                  # fixed, so a bookmarked or left-open tab finds listen.py again after a restart
@@ -270,6 +271,7 @@ class App:
         self.db = None           # (song paths, hashes, values), replaced whole when the library is updated
         self.updating = None     # while it is: {"folder", "phase", "done", "total"}
         self.library_error = None
+        self.skipped = 0         # audio files the last update could not use
         self.busy = threading.Lock()  # held by the one update that may run at a time
         self.sources = {}        # "mic:<name>" for this machine's microphones, "device:<id>" for a device's own
         self.starting = threading.Lock()
@@ -309,7 +311,8 @@ class App:
         """What the settings show of the music library, and whether the page asking may change it."""
         return {"folder": self.folder, "songs": len(self.db[0]) if self.db else 0,
                 "built": fp.HASHES.stat().st_mtime if self.db else None,
-                "updating": self.updating, "error": self.library_error, "local": local}
+                "updating": self.updating, "error": self.library_error, "local": local,
+                "skipped": self.skipped, "log": str(LOG) if fp.FROZEN else "終端機"}
 
     def update_library(self, folder):
         """Brings the database in line with the audio files under `folder` in the background, matching on the old one
@@ -332,7 +335,8 @@ class App:
             self.updating = {**self.updating, "phase": "save"}
             fp.save(folder, paths, h, v)
             self.folder, self.db, self.status = folder, (paths, h, v), "聆聽中…"
-        except Exception as e:  # the update's own boundary: what stopped it shows in the settings, and in the console
+            self.skipped = len(present) - len(paths)
+        except Exception as e:  # the update's own boundary: what stopped it shows in the settings, and in the log
             self.library_error = str(e)
             raise
         finally:
@@ -485,6 +489,9 @@ def main():
         # Without a console, a box is the only place this can be said.
         ctypes.windll.user32.MessageBoxW(None, f"{PORT} 埠已被占用，可能已經有一個 LyricListen 在執行：{e}", "LyricListen", 0x10)
         sys.exit(1)
+    if fp.FROZEN:  # only once the port is won, so a second start does not wipe the log of the one running
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(LOG, "w", buffering=1, encoding="utf-8", errors="backslashreplace")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.connect(("192.0.2.1", 9))  # connecting UDP only picks the route out, so the address is the home network's; nothing is sent
         lan = probe.getsockname()[0]

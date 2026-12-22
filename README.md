@@ -22,7 +22,7 @@
 
 ### 資料存放位置
 
-指紋資料庫、憑證和辨識紀錄（`hits.csv`）都放在 `LyricListen.exe` 旁邊的 `data` 資料夾，大約每千首歌佔 230 MB。要移除程式，刪掉整個資料夾即可。
+指紋資料庫、憑證、辨識紀錄（`hits.csv`）和錯誤訊息（`log.txt`）都放在 `LyricListen.exe` 旁邊的 `data` 資料夾，大約每千首歌佔 230 MB。要移除程式，刪掉整個資料夾即可。
 
 ### 從原始碼執行
 
@@ -60,7 +60,7 @@ A phone, tablet or laptop on the same network can open the `https://<this comput
 
 ### Where data is kept
 
-The fingerprint database, the certificate and the recognition log (`hits.csv`) are kept in the `data` folder beside `LyricListen.exe`, about 230 MB per thousand songs. To remove the program, delete its folder.
+The fingerprint database, the certificate, the recognition log (`hits.csv`) and error messages (`log.txt`) are kept in the `data` folder beside `LyricListen.exe`, about 230 MB per thousand songs. To remove the program, delete its folder.
 
 ### Running from source
 
