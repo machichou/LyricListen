@@ -21,6 +21,7 @@ import functools
 import http.server
 import ipaddress
 import json
+import os
 import pathlib
 import re
 import socket
@@ -496,14 +497,15 @@ def main():
     page, shared = f"https://127.0.0.1:{PORT}/", f"https://{lan}:{PORT}/"
     print(f"歌詞在 {page}，同一個網路的其他裝置用 {shared}，從右下角的小圖示結束")
     webbrowser.open(page)
-    # Once the menu stops the icon, main returns and the daemon threads end with it; ffmpeg follows once its output
-    # pipe breaks.
     pystray.Icon("LyricListen", Image.open(TRAY_ICON), "LyricListen", pystray.Menu(
         pystray.MenuItem("開啟歌詞頁", lambda: webbrowser.open(page), default=True),
         pystray.MenuItem(f"複製其他裝置用的網址：{shared}",
                          lambda: subprocess.run("clip", input=shared.encode(), creationflags=subprocess.CREATE_NO_WINDOW)),
         pystray.MenuItem("結束", lambda icon: icon.stop()),
     )).run()
+    # Returning would wait for a library update to fingerprint every song it has queued, out of sight and holding the
+    # port. ffmpeg follows once its output pipe breaks.
+    os._exit(0)
 
 
 if __name__ == "__main__":
